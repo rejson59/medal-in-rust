@@ -278,7 +278,7 @@ pub struct Ffmpeg {
     pub version: String,
     pub encoders: Vec<String>,
     /// `encoder -> can it really start here?` (probing costs one tiny ffmpeg run).
-    verified: std::sync::Arc<std::sync::Mutex<Vec<(String, bool)>>>,
+    pub(crate) verified: std::sync::Arc<std::sync::Mutex<Vec<(String, bool)>>>,
 }
 
 impl Ffmpeg {
