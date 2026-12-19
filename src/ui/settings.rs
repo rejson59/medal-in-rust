@@ -162,7 +162,9 @@ impl Settings {
                 ("window", "width") => parse_int(value).map(|v| settings.window.width = v as i32),
                 ("window", "height") => parse_int(value).map(|v| settings.window.height = v as i32),
                 ("window", "maximized") => parse_bool(value).map(|v| settings.window.maximized = v),
-                ("ui", "theme") => match Mode::parse(value) {
+                // Motyw zapisujemy w cudzysłowach (theme = "dark"), więc
+                // najpierw zdejmujemy cytaty, dopiero potem parsujemy nazwę.
+                ("ui", "theme") => match parse_string(value).as_deref().and_then(Mode::parse) {
                     Some(mode) => {
                         settings.theme = mode;
                         Some(())
