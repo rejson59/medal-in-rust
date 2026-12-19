@@ -150,7 +150,7 @@ impl Stats {
             load(&self.drop_frames),
             load(&self.dup_frames),
             load(&self.encoded_ms),
-            json_escape(&pipeline)
+            Self::json_escape(&pipeline)
         )
     }
 

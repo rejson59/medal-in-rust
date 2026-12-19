@@ -144,6 +144,8 @@ pub struct Config {
     pub input_pipe: String,
     /// Pixel format of that raw stream (`bgra`, `nv12`, ...).
     pub pipe_format: String,
+    /// Draw the mouse cursor in the capture (ddagrab/gdigrab/x11grab/avfoundation).
+    pub draw_cursor: bool,
     /// Raw FFmpeg input arguments, used when `capture_backend = "custom"`
     /// (e.g. Wayland/PipeWire via an external helper: `-f rawvideo ... -i -`).
     pub custom_args: String,
