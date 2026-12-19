@@ -605,10 +605,12 @@ impl EncoderKind {
                 }
             }
             EncoderKind::SvtAv1 => {
+                // Deliberately bare: `pred-struct=0` forces all-intra and some
+                // SVT-AV1 builds (Ubuntu 24.04) reject the combination with
+                // `-g`, failing at encoder init.
                 a.pair("-preset", svt_preset(cfg));
                 a.pair("-crf", q);
                 a.pair("-g", gop);
-                a.pair("-svtav1-params", "tune=0:fast-decode=1:pred-struct=0");
                 if deep {
                     a.pair("-pix_fmt", "yuv420p10le");
                 }

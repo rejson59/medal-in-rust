@@ -22,6 +22,7 @@ use std::time::{Duration, Instant};
 pub struct Capture {
     pub info: MediaInfo,
     pub frags: Vec<Arc<Fragment>>,
+    /// Fragments read from the stream (not the ring size).
     pub fragments: usize,
     /// Seconds of media that landed in the ring.
     pub media_seconds: f64,
@@ -29,6 +30,13 @@ pub struct Capture {
     pub bytes: u64,
     /// Wall clock time the capture took.
     pub wall_ms: u128,
+}
+
+fn window_of(capture: &Capture) -> f64 {
+    match (capture.frags.first(), capture.frags.last()) {
+        (Some(first), Some(last)) => (last.end - first.start).max(0.0),
+        _ => 0.0,
+    }
 }
 
 fn tail_text(tail: &Arc<Mutex<VecDeque<String>>>) -> String {
@@ -71,7 +79,10 @@ pub fn capture(ff: &Ffmpeg, plan: &Plan, target_secs: f64) -> Result<Capture, St
 
     let mut stream = BoxStream::new(BufReader::with_capacity(1 << 20, stdout));
     let mut pump = Pump::new();
-    let mut ring = ReplayRing::new(target_secs.max(5.0), 512 * 1024 * 1024);
+    // Ring window must stay comfortably above the break threshold: eviction
+    // keeps the span *below* the window, so an equal window would never fire.
+    let window = (target_secs * 2.0 + 2.0).max(12.0);
+    let mut ring = ReplayRing::new(window, 512 * 1024 * 1024);
     let mut fragments = 0usize;
     let mut bytes = 0u64;
     // Encoding cannot run much faster than realtime for a synthetic source, so
@@ -293,7 +304,12 @@ pub fn run(cfg: &Config) -> i32 {
 
     println!();
     println!("[selftest] pipeline             : {}", plan.summary);
-    println!("[selftest] fragmentow w buforze : {}", capture.fragments);
+    println!(
+        "[selftest] fragmentow w buforze  : {} (odczytanych: {}, okno {:.0}s)",
+        capture.frags.len(),
+        capture.fragments,
+        window_of(&capture)
+    );
     println!("[selftest] probek w klipie      : {}", sample_count);
     println!("[selftest] dlugosc klipu        : {:.2}s", duration);
     println!("[selftest] rozmiar mdat         : {}", fsutil::human_bytes(payload));
