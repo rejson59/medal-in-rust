@@ -70,6 +70,48 @@ jobs:
             "https://api.github.com/repos/${GITHUB_REPOSITORY}/issues/${LOG_ISSUE}/comments" \
             -d @payload.json
 
+  package:
+    name: paczka (dry run, Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Build (release)
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo build --release --locked 2>&1 | tee build.log
+
+      # Te same kroki co w release.yml — zeby pakowanie bylo sprawdzone przy
+      # kazdym pushu, a nie dopiero przy tagu.
+      - name: Pakuj + sumy kontrolne
+        shell: bash
+        run: |
+          set -euo pipefail
+          slug="linux-x86_64"
+          stage="medal-$slug"
+          rm -rf "$stage" && mkdir -p "$stage"
+          cp target/release/medal "$stage/"
+          cp README.md config.example.toml "$stage/"
+          [ -f LICENSE ] && cp LICENSE "$stage/" || true
+          cp -r docs "$stage/"
+          tar -czf "medal-$slug.tar.gz" "$stage"
+          sha256sum "medal-$slug.tar.gz" > "medal-$slug.tar.gz.sha256"
+          mkdir -p dist
+          cp "medal-$slug.tar.gz" "medal-$slug.tar.gz.sha256" dist/
+          cd dist
+          cat *.sha256 > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+          rm -f *.sha256
+          ls -l
+          tar -tzf "medal-$slug.tar.gz" | head -20
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: medal-linux-x86_64-dry-run
+          path: dist/*
+
   selftest:
     name: pipeline selftest (ffmpeg + synthetic source)
     runs-on: ubuntu-latest

@@ -32,6 +32,16 @@ Bufor jest ograniczony **czasem i bajtami**, więc program nie zje RAM-u, gdy ob
 Gotowe binarki dla Windows / Linuksa / macOS są w zakładce **Releases** (workflow `release.yml`,
 sumy kontrolne w `SHA256SUMS.txt`). Windows krok po kroku: [`docs/WINDOWS.md`](docs/WINDOWS.md).
 
+Wydanie robi się tagiem — reszta jest automatyczna:
+
+```bash
+git tag v1.3.0 && git push origin v1.3.0    # paczka dla 3 systemów + Release
+```
+
+To samo ręcznie: **Actions → Release → Run workflow** z polem `tag`. Pakowanie jest
+dodatkowo sprawdzane przy każdym pushu (job `paczka (dry run)`), żeby tag nie odkrył
+błędu w skryptach dopiero przy wydaniu.
+
 ## Wymagania
 
 * Rust 1.66+ (`cargo`), bez żadnych zależności z crates.io — kompiluje się offline.
