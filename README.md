@@ -167,6 +167,9 @@ zapisany plik jest poprawnym, odtwarzalnym MP4 (obecność `ftyp`/`moov`/`mdat`,
 oraz zgodność `ftyp` z próbką kodeka: `avc1`/`hvc1`/`av01`). `--codec hevc` i `--codec av1`
 testują ścieżki x265 i SVT-AV1.
 
+Każdy push uruchamia to samo w CI na prawdziwym FFmpeg (H.264, HEVC i AV1) — zielony przebieg
+oznacza, że klip z każdego kodeka ma poprawny `ftyp`/`moov`/`mdat` i próbkę zgodną z kodekiem.
+
 `bench` odpowiada na pytanie „czy to zabiera klatki”: mierzy, ile sekund materiału enkoder
 produkuje na sekundę czasu rzeczywistego (zapas), jaki daje bitrate, ile RAM-u potrzebuje bufor
 przy Twoich ustawieniach i ile trwa zapis klipu.

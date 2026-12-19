@@ -185,8 +185,28 @@ Format został sprawdzony na prawdziwym strumieniu FFmpeg 9.0 (`testsrc2` + `lib
   (6 s × 60 fps), audio start 0.016 s (z `elst`), seek działa (bo `moov` jest przed `mdat`),
 * cięcie na środku strumienia trafia w klatkę kluczową i daje dokładnie tyle klatek, ile ma okno.
 
+To samo sprawdza **CI** na prawdziwym FFmpeg 8.0.1 (Ubuntu 24.04), dla trzech kodeków:
+
+| ścieżka | wynik z CI |
+|---|---|
+| H.264 (`libx264`) | 3 fragmenty, 360 próbek, 6.00 s, próbka `avc1`, `brand=true` |
+| HEVC (`libx265`) | 15 fragmentów, 360 próbek, 6.00 s, próbka `hvc1`, `brand=true` |
+| AV1 (`libsvtav1`) | 3 fragmenty, 360 próbek, 6.00 s, próbka `av01`, `brand=true` |
+
+Dodatkowo, poza CI, strumień AV1 przepuszczono przez port muxera w Pythonie (ten sam algorytm:
+kopiowanie `stsd`, `stco`/`stsz`/`stts` z fragmentów) i plik odtworzył się w FFmpeg:
+`Video: av1 (libdav1d) (Main) (av01), 1280x720, 60 fps`, `Duration: 00:00:06.00`.
+
+Dwie lekcje z tych przebiegów, obie zapisane w kodzie:
+
+* okno pierścienia musi być **większe** niż próg „mam dość materiału” — ewikcja trzyma zapas
+  *pod* oknem, więc przy równych wartościach warunek nigdy nie zadziała (selftest czekał do
+  deadline'u i raportował półpusty bufor),
+* `-svtav1-params pred-struct=0` wymusza all-intra i część buildów SVT-AV1 odrzuca to razem
+  z `-g` („Could not open encoder”); samo `-preset/-crf/-g` działa wszędzie.
+
 W repo jest też `medal selftest`, który robi dokładnie to samo na maszynie użytkownika,
-bez potrzeby uruchamiania gry.
+bez potrzeby uruchamiania gry (`--codec hevc|av1` przełącza ścieżkę kodeka).
 
 ## 11. Co można poprawić dalej
 
