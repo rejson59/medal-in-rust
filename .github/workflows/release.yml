@@ -87,6 +87,8 @@ jobs:
           if (-not (Test-Path $makensis)) { throw "brak NSIS w obrazie: $makensis" }
           $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
           Write-Host "wersja instalatora: $version"
+          # OutFile wskazuje na ..\dist — katalog musi istniec przed makensis.
+          New-Item -ItemType Directory -Force dist | Out-Null
           & $makensis "/DAPP_VERSION=$version" 'installer\medal.nsi'
           if ($LASTEXITCODE -ne 0) { throw "makensis zakonczyl sie kodem $LASTEXITCODE" }
           $setup = 'dist\medal-desktop-setup.exe'
