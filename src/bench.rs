@@ -4,7 +4,7 @@
 //! clip save takes.
 
 use crate::config::Config;
-use crate::ffmpeg::{self, Backend, Codec, Ffmpeg};
+use crate::ffmpeg::{self, Backend, Codec, EncoderKind, Ffmpeg};
 use crate::fsutil;
 use crate::mp4::write;
 use crate::selftest;
