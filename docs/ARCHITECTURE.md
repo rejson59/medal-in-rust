@@ -133,7 +133,24 @@ rozjechałoby synchronizację), dodajemy `elst` z pustą edycją o długości te
   pomijany, bufor czyści się przy nowym `moov`.
 * Nazwy plików nigdy nie nadpisują istniejących klipów.
 
-## 9. Co można poprawić dalej
+## 9. Weryfikacja
+
+Format został sprawdzony na prawdziwym strumieniu FFmpeg 9.0 (`testsrc2` + `libx264`,
+`-movflags +frag_keyframe+empty_moov+default_base_moof`), a nie tylko „z pamięci”:
+
+* `moof` jest boxem nadrzędnym — parser wchodzi do jego dzieci (`mfhd`, `traf`),
+  co pilnuje test regresyjny `parses_moof_with_nested_traf` (z ręcznie zbudowanym
+  `moof/traf/tfhd/tfdt/trun` + `mdat`),
+* offsety z `trun` faktycznie wskazują początek danych próbki w `mdat`
+  (próbki wideo zaczynają się od 4-bajtowego prefiksu długości NAL, audio od surowej ramki AAC),
+* zmontowany klip odtwarza się w FFmpeg: `Duration: 6.00`, wideo 360 klatek
+  (6 s × 60 fps), audio start 0.016 s (z `elst`), seek działa (bo `moov` jest przed `mdat`),
+* cięcie na środku strumienia trafia w klatkę kluczową i daje dokładnie tyle klatek, ile ma okno.
+
+W repo jest też `medal selftest`, który robi dokładnie to samo na maszynie użytkownika,
+bez potrzeby uruchamiania gry.
+
+## 10. Co można poprawić dalej
 
 * `kmsgrab` + VA-API bez `hwdownload` na Linuksie (pełne GPU→GPU),
 * własny muxer z `sidx`/`mfra`, żeby klipy były też indeksowalne strumieniowo,
