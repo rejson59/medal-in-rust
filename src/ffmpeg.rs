@@ -842,6 +842,10 @@ fn platform_backend(want: &str, auto: bool, ff: &Ffmpeg) -> Result<Backend, Stri
 pub fn resolve_backend(cfg: &Config, ff: &Ffmpeg) -> Result<Backend, String> {
     let want = cfg.capture_backend.to_ascii_lowercase();
     let auto = want == "auto" || want.is_empty();
+    // Zrodlo syntetyczne: do testow i `medal run --dry-run` na maszynie bez gry.
+    if want == "synthetic" || want == "testsrc" {
+        return Ok(Backend::Synthetic);
+    }
     if (auto || want == "pipe" || want == "helper") && !cfg.input_pipe.trim().is_empty() {
         return Ok(Backend::Pipe);
     }

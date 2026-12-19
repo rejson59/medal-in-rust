@@ -33,6 +33,7 @@ pub struct Args {
     pub mic_volume: Option<f32>,
     pub game_volume: Option<f32>,
     pub cursor: Option<bool>,
+    pub dry_run: bool,
     pub help: bool,
 }
 
@@ -69,6 +70,7 @@ impl Args {
             mic_volume: None,
             game_volume: None,
             cursor: None,
+            dry_run: false,
             help: false,
         }
     }
@@ -156,6 +158,7 @@ pub fn parse(argv: &[String]) -> Result<Args, String> {
                 out.game_volume = value_of(inline, argv, &mut idx).and_then(|v| v.parse::<f32>().ok())
             }
             "cursor" => out.cursor = Some(true),
+            "dry-run" | "print-plan" | "plan" => out.dry_run = true,
             "no-cursor" | "hide-cursor" => out.cursor = Some(false),
             "from" => out.from = value_of(inline, argv, &mut idx).and_then(|v| parse_f64(&v)),
             "to" => out.to = value_of(inline, argv, &mut idx).and_then(|v| parse_f64(&v)),

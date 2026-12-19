@@ -39,6 +39,7 @@ UZYCIE:
 
 POLECENIA:
   run            uruchom bufor powtorki (domyslnie) i nasluchuj klawisza
+                 (--dry-run: pokaz gotowe polecenie ffmpeg, nic nie uruchamiaj)
   save           zapisz klip z ostatnich N sekund (dziala na dzialajacym `run`)
   status         pokaz stan bufora, bitrate, liczbe klipow (--json dla skryptow)
   stop           zatrzymaj `medal run`
@@ -133,7 +134,13 @@ fn run(argv: &[String]) -> i32 {
     apply_overrides(&mut cfg, &args);
 
     match args.command.as_str() {
-        "run" | "start" | "record" => session::run(cfg),
+        "run" | "start" | "record" => {
+            if args.dry_run {
+                print_plan(&cfg)
+            } else {
+                session::run(cfg)
+            }
+        }
         "save" | "clip" => save_command(&cfg, &args),
         "status" => {
             if args.json {
@@ -333,6 +340,65 @@ fn simple_command(cfg: &Config, command: &str) -> i32 {
             1
         }
     }
+}
+
+/// `medal run --dry-run`: dokladnie to polecenie polecialoby do FFmpeg.
+fn print_plan(cfg: &Config) -> i32 {
+    let ff = match ffmpeg::Ffmpeg::detect(cfg) {
+        Ok(ff) => ff,
+        Err(e) => {
+            eprintln!("medal: {}", e);
+            return 2;
+        }
+    };
+    let plan = match ffmpeg::build_plan(cfg, &ff, None, None) {
+        Ok(plan) => plan,
+        Err(e) => {
+            eprintln!("medal: {}", e);
+            return 1;
+        }
+    };
+    println!("medal {} — plan bez uruchamiania", env!("CARGO_PKG_VERSION"));
+    println!("[plan] pipeline : {}", plan.summary);
+    println!(
+        "[plan] enkoder  : {} | zrodlo: {} | audio: {}",
+        plan.encoder.codec(),
+        plan.backend.label(),
+        if plan.audio { "tak" } else { "nie" }
+    );
+    if let Some(helper) = &plan.helper {
+        println!("[plan] helper   : {}", helper);
+    }
+    println!("[plan] ffmpeg   : {}", shell_join(&plan.args));
+    println!("[plan] (wklej to do zgloszenia, jesli pipeline nie startuje)");
+    0
+}
+
+/// Skleja argumenty w linie do skopiowania (cytuje to, co ma spacje).
+fn shell_join(args: &[String]) -> String {
+    let mut out = String::new();
+    for arg in args {
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        let needs_quotes = arg.is_empty()
+            || arg
+                .chars()
+                .any(|ch| ch.is_whitespace() || ch == '"' || ch == '\'');
+        if needs_quotes {
+            out.push('"');
+            for ch in arg.chars() {
+                if ch == '"' || ch == '\\' {
+                    out.push('\\');
+                }
+                out.push(ch);
+            }
+            out.push('"');
+        } else {
+            out.push_str(arg);
+        }
+    }
+    out
 }
 
 fn report_command(cfg: &Config, args: &cli::Args) -> i32 {
@@ -600,6 +666,14 @@ fn doctor(cfg: &Config) -> i32 {
             "ukryty (draw_mouse = false)"
         }
     );
+    if cfg.fps > 120 {
+        println!(
+            "  uwaga         : fps = {} — enkoder dostaje {:.1}x wiecej klatek niz przy 60 fps;",
+            cfg.fps,
+            cfg.fps as f64 / 60.0
+        );
+        println!("                  jesli klipy sa za ciezkie, ustaw fps = 60 (bufor sie nie zmieni)");
+    }
     if (cfg.game_volume - 1.0).abs() > 0.005 || (cfg.mic_volume - 1.0).abs() > 0.005 {
         println!(
             "  balans audio  : gra {:.2} / mikrofon {:.2}",
@@ -812,5 +886,28 @@ fn write_default_config(cfg: &Config, explicit: Option<&Path>) -> i32 {
             eprintln!("medal: nie moge zapisac {}: {}", path.display(), e);
             1
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shell_join_quotes_only_what_needs_it() {
+        let args: Vec<String> = [
+            "-hide_banner",
+            "-i",
+            "ddagrab=framerate=60:output_idx=0",
+            "tytul z spacja",
+            "c:\\temp\\clip.mp4",
+        ]
+        .iter()
+        .map(|value| value.to_string())
+        .collect();
+        let joined = shell_join(&args);
+        assert!(joined.starts_with("-hide_banner -i ddagrab="));
+        assert!(joined.contains("\"tytul z spacja\""));
+        assert!(joined.contains("\"c:\\\\temp\\\\clip.mp4\""));
     }
 }

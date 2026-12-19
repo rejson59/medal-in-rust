@@ -632,6 +632,12 @@ impl Config {
                 ));
             }
         }
+        if !(1..=240).contains(&self.fps) {
+            return Err(format!(
+                "fps = {} jest poza zakresem (1-240); 60 to najtanszy sensowny wybor",
+                self.fps
+            ));
+        }
         if self.capture_backend == "custom" && self.custom_args.trim().is_empty() {
             return Err(String::from(
                 "capture_backend = \"custom\" wymaga capture.custom_args (np. \"-f x11grab -i :0.0\")",
