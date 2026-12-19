@@ -101,6 +101,35 @@ na X11 `xdotool`) i przy zmianie gry restartuje pipeline z ustawieniami z profil
 bez rekonfiguracji z Twojej strony. Gdy gra nie ma profilu, zostają ustawienia domyślne
 (albo poprzedni profil, żeby alt-tab nie restartował enkodera w kółko).
 
+## Aplikacja okienkowa `medal-desktop` (Windows)
+
+Dla osób, które nie chcą terminala: instalator stawia natywne okno medal —
+Win32/GDI, bez Electrona i bez przeglądarki, więc startuje w milisekundach
+i nie zabiera klatek grze.
+
+- **jeden plik `medal-desktop-setup.exe`** → menu Start (ikona i nazwa z zasobów `.exe`),
+  opcjonalny skrót na pulpicie, deinstalator w *Aplikacjach i funkcjach*,
+- **własny pasek tytułu** (przeciąganie, dwuklik, Aero Snap, przyciski okna),
+  **sidebar z ikonami**: Start, Klipy, Ustawienia, Aktualizacje, Dziennik,
+- **motyw systemowy / ciemny / jasny** — przełączany w aplikacji, reaguje na zmianę
+  ustawień Windows bez restartu i bez białego błysku,
+- **zasobnik**: lewy klik pokazuje okno, prawy daje *Zapisz klip*, *Uruchom/Zatrzymaj
+  bufor*, *Ustawienia*, *Sprawdź aktualizacje*, *Zakończ*; minimalizacja i zamknięcie
+  mogą chować okno do zasobnika,
+- **aktualizacje z GitHuba** (albo z własnego manifestu JSON): sprawdzenie wersji,
+  changelog, pobranie instalatora z postępem, instalacja po potwierdzeniu,
+- **log do pliku** z rotacją 1 MiB, ustawienia i stan okna w `%APPDATA%\medal\settings.toml`,
+- skróty: `Ctrl+1..5` (strony), `F8`/`Ctrl+S` (klip), `F5` (odśwież), `Esc` (ukryj).
+
+Wszystko bez nowych zależności: Win32, GDI, DWM, WinHTTP i własny generator `.res`
+(ikona, wersja, manifest DPI) są wołane bezpośrednio. Szczegóły i tabela plików:
+[`docs/DESKTOP.md`](docs/DESKTOP.md).
+
+```powershell
+cargo build --release --bin medal-desktop
+.\target\release\medal-desktop.exe --selftest-ui --report ui.txt   # weryfikacja UI
+```
+
 ## Ikona w zasobniku (Windows)
 
 `medal tray` daje to, czego w medal.tv nie da się wyłączyć: jedną ikonę, zero okien.

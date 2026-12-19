@@ -94,7 +94,14 @@ fn run() -> i32 {
         return 0;
     }
     if cli.version {
-        println!("medal-desktop {}", update::CURRENT_VERSION);
+        // Okno bez konsoli: zapis do stdout moze sie nie udac i wtedy
+        // `println!` panikowalby — piszemy przez `write!` i ignorujemy blad.
+        {
+            use std::io::Write;
+            let mut out = std::io::stdout();
+            let _ = writeln!(out, "medal-desktop {}", update::CURRENT_VERSION);
+            let _ = out.flush();
+        }
         medal::logging::log_info("start", &format!("wersja {}", update::CURRENT_VERSION));
         return 0;
     }

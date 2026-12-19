@@ -123,8 +123,11 @@ jobs:
           try {
             $report = Join-Path $env:RUNNER_TEMP 'medal-ui-selftest.txt'
             if (Test-Path $report) { Remove-Item $report }
-            & 'target\release\medal-desktop.exe' --selftest-ui --report $report
-            $code = $LASTEXITCODE
+            # Start-Process -Wait: binarka GUI nie zawsze jest czekana przez `&`.
+            $proc = Start-Process -FilePath 'target\release\medal-desktop.exe' `
+              -ArgumentList @('--selftest-ui', '--report', $report) -Wait -PassThru
+            $code = $proc.ExitCode
+            Write-Host "kod wyjscia selftestu: $code"
             $text = if (Test-Path $report) { Get-Content $report -Raw } else { '' }
             Write-Host $text
             "raport: $text" | Out-File -Append build-desktop.log
@@ -183,8 +186,10 @@ jobs:
         run: |
           $report = Join-Path $env:RUNNER_TEMP 'medal-update-check.txt'
           '== krok: aktualizacje ==' | Out-File -Append build-desktop.log
-          & 'target\release\medal-desktop.exe' --update-check --report $report
-          $code = $LASTEXITCODE
+          $proc = Start-Process -FilePath 'target\release\medal-desktop.exe' `
+            -ArgumentList @('--update-check', '--report', $report) -Wait -PassThru
+          $code = $proc.ExitCode
+          Write-Host "kod wyjscia update-check: $code"
           if (Test-Path $report) {
             $text = Get-Content $report -Raw
             Write-Host $text

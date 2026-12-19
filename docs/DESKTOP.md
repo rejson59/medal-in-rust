@@ -1,0 +1,187 @@
+# Aplikacja okienkowa `medal-desktop` (Windows)
+
+Natywne okno medal: bez Electrona, bez przeglądarki, bez zależności z crates.io.
+Interfejs rysuje Win32/GDI, a silnik klipowania (`medal.exe`) pracuje w tle —
+okno nigdy nie blokuje się na FFmpeg, sieci ani zapisie klipu.
+
+```
+┌──────────────────────────────────────────────────────────────────────────┐
+│ ▮ medal   v1.5.0                                        ─   ▢   ✕        │  ← własny pasek tytułu
+├──────────────┬───────────────────────────────────────────────────────────┤
+│ Start        │  Start                                                    │
+│ Klipy        │  Stan bufora powtórki i szybkie akcje                     │
+│ Ustawienia   │  ┌─────────────────────────────────────────────────────┐  │
+│ Aktualizacje │  │ ● Bufor działa     12.4 MiB · 30.0 s · 60 fps       │  │
+│ Dziennik     │  │                    [Uruchom/Zatrzymaj] [Zapisz klip] │  │
+│              │  └─────────────────────────────────────────────────────┘  │
+│ ● Bufor      │  ┌────────┐ ┌────────┐ ┌────────┐ ┌────────┐              │
+│ Motyw: …     │  │Bufor   │ │Bitrate │ │Kodowanie│ │Klipy  │              │
+│ wersja 1.5.0 │  └────────┘ └────────┘ └────────┘ └────────┘              │
+└──────────────┴───────────────────────────────────────────────────────────┘
+```
+
+## Instalacja
+
+1. Pobierz `medal-desktop-setup.exe` z [Releases](https://github.com/rejson59/medal-in-rust/releases).
+2. Uruchom instalator. Bez UAC: wszystko trafia do `%LOCALAPPDATA%\Programs\medal`.
+3. Instalator tworzy:
+   * skrót **medal** w menu Start (ikona i nazwa z zasobów `.exe`),
+   * skrót **medal (cicho w tle)** → `medal-desktop.exe --start-hidden`,
+   * skrót na pulpicie (opcja, domyślnie włączona),
+   * wpis w *Aplikacje i funkcje* z deinstalatorem (`uninstall.exe`).
+
+Ręczne uruchomienie bez instalatora: skopiuj `medal.exe` i `medal-desktop.exe`
+do jednego katalogu i uruchom `medal-desktop.exe`. Program szuka `medal.exe`
+obok siebie (a potem w `PATH`), nigdy „w katalogu bieżącym”.
+
+## Co jest w interfejsie
+
+| Element | Zachowanie |
+|---|---|
+| Pasek tytułu | Ikona + nazwa, przeciąganie, dwuklik = maksymalizacja, Aero Snap do krawędzi, własne przyciski minimalizuj/maksymalizuj/zamknij. |
+| Sidebar | Nawigacja ikonami: Start, Klipy, Ustawienia, Aktualizacje, Dziennik. Stan bufora i przełącznik motywu na dole. |
+| Start | Stan bufora (pamięć, długość, fps, bitrate), kafelki statystyk, akcje: uruchom/zatrzymaj bufor, zapisz klip, odśwież, folder klipów, dziennik. Lista ostatnich klipów z przyciskiem „Otwórz”. |
+| Klipy | Lista plików: nazwa, data, długość, rozmiar, gra; „Otwórz” i „Folder”. Pusta lista ma czytelny stan pusty. |
+| Ustawienia | Motyw (systemowy/ciemny/jasny), minimalizacja i zamknięcie do zasobnika, start zminimalizowany, automatyczne aktualizacje, ścieżki do pliku ustawień, logu i katalogu danych (przyciski „Otwórz”). |
+| Aktualizacje | Wersja, źródło, „Sprawdź aktualizacje”, changelog nowej wersji, pobieranie z paskiem postępu, „Zainstaluj i zamknij”. |
+| Dziennik | Ostatnie wpisy logu (mono, kolory poziomów), przyciski: odśwież, otwórz plik, folder logów, archiwizuj. |
+
+### Motyw i wygląd
+
+* Domyślnie **motyw systemowy** — aplikacja słucha `WM_SETTINGCHANGE` i zmienia
+  paletę w locie, bez restartu i bez białego błysku (ciemna ramka DWM ustawiana
+  jest przed pierwszym `ShowWindow`).
+* Paleta: neutralne grafity / chłodna biel, jeden wyciszony akcent (stalowy
+  błękit `#84A2B4` / `#4A6B7E`). Cienkie ramki 1 px, promienie 8–10 px,
+  siatka odstępów 4 px, brak gradientów i cieni.
+* Mikroanimacje: 120 ms przejścia podświetleń; respektują ustawienie Windows
+  „Wyłącz efekty animacji” (`SPI_GETCLIENTAREAANIMATION`).
+
+### Zasobnik (tray)
+
+* Ikona z tego samego pliku `.ico` co okno i `.exe` (16/32/48/256 px).
+* Lewy klik / dwuklik — pokazuje okno; prawy klik — menu:
+  *Otwórz medal*, *Zapisz klip*, *Uruchom/Zatrzymaj bufor*, *Ustawienia*,
+  *Sprawdź aktualizacje*, *Zakończ medal*.
+* Zachowanie minimalizacji i zamykania konfiguruje się w Ustawieniach:
+  „Minimalizuj do zasobnika” i „Zamykaj do zasobnika” (domyślnie włączone).
+* Start w tle bez okna: `medal-desktop.exe --start-hidden`.
+
+### Skróty klawiszowe
+
+| Skrót | Działanie |
+|---|---|
+| `Ctrl+1` … `Ctrl+5` | Start, Klipy, Ustawienia, Aktualizacje, Dziennik |
+| `F5`, `Ctrl+R` | odśwież stan (status, klipy, logi) |
+| `F8`, `Ctrl+S` | zapisz klip z bufora |
+| `Ctrl+U` | sprawdź aktualizacje (przechodzi na stronę Aktualizacje) |
+| `Ctrl+,` | Ustawienia |
+| `Ctrl+M` | minimalizuj (do zasobnika, jeśli tak ustawiono) |
+| `Esc`, `Ctrl+W`, `Ctrl+Q` | ukryj okno / zamknij według ustawień |
+
+Skróty nie przechwytują pisania: nie ma pól tekstowych, a wszystkie kombinacje
+wymagają `Ctrl` lub klawisza funkcyjnego.
+
+## Pliki i ustawienia
+
+| Co | Gdzie |
+|---|---|
+| Ustawienia UI (motyw, okno, tray, aktualizacje) | `%APPDATA%\medal\settings.toml` |
+| Konfiguracja silnika (`medal.toml`) | `%APPDATA%\medal\medal.toml` (albo `MEDAL_CONFIG`) |
+| Log aplikacji | `%LOCALAPPDATA%\medal\logs\medal-desktop.log` |
+| Log silnika (`medal run`) | `%LOCALAPPDATA%\medal\logs\medal-engine.log` |
+| Pobrane aktualizacje | `%LOCALAPPDATA%\medal\updates\` |
+| Klipy | `output_dir` z `medal.toml` (domyślnie katalog danych medal) |
+
+* Ścieżki są liczone od katalogu `exe`, a nie od katalogu roboczego, więc skróty
+  i uruchamianie „z losowego miejsca” działają identycznie.
+* Zapis ustawień jest atomowy (plik tymczasowy + `rename`), więc przerwany zapis
+  nie psuje konfiguracji.
+* Rozmiar i pozycja okna są zapamiętywane; po zmianie monitora/rozdzielczości
+  okno wraca w widoczne miejsce (min. 64 px paska tytułu na ekranie).
+* `MEDAL_HOME` nadpisuje katalog bazowy — używają tego testy i CI.
+
+## Logi i diagnostyka
+
+* Każdy wpis: `2026-12-19T12:34:56Z INFO  [ui] komunikat` — czas UTC (ISO 8601),
+  poziom, kontekst operacji, treść.
+* Rotacja przy 1 MiB: stary plik → `medal-desktop.1.log`; przycisk *Archiwizuj*
+  w Dzienniku robi to samo na żądanie.
+* Błąd zapisu logu nigdy nie wywala aplikacji — kolejny wpis próbuje ponownie.
+* Sekrety nie trafiają do logu: adresy, tokeny i ścieżki użytkownika są
+  pokazywane w UI, ale log zawiera tylko kontekst operacji.
+
+## Aktualizacje
+
+Dwa obsługiwane formaty źródła (pole `[updates] source` w `settings.toml`):
+
+1. **GitHub Releases API** (domyślnie)
+   `https://api.github.com/repos/rejson59/medal-in-rust/releases/latest` —
+   `tag_name`, `body` (changelog), `assets[]` (preferowany
+   `*-setup.exe`, potem `*.msi`, na końcu `*.zip`).
+2. **Własny manifest JSON**
+   ```json
+   { "version": "1.6.0",
+     "notes": "- szybszy start\n- nowe skróty",
+     "download_url": "https://example.com/medal-desktop-setup.exe",
+     "size": 5242880 }
+   ```
+   albo `{ "releases": [ … ] }` — wybierane jest najnowsze wydanie.
+
+Przebieg: pobranie metadanych → porównanie wersji (`1.5.0 > 1.5.0-beta`,
+brakujące części = 0) → komunikat „masz najnowszą wersję” lub changelog →
+pobranie instalatora w tle z postępem → uruchomienie instalatora po
+potwierdzeniu i zamknięcie aplikacji.
+
+Obsłużone błędy (zrozumiałe komunikaty w UI): brak sieci, limit zapytań GitHub
+(403/429), brak wydania (404), inny kod HTTP, zły JSON, brak miejsca na dysku.
+Sprawdzanie nigdy nie blokuje okna; automatyczne sprawdzanie raz na dobę.
+
+Weryfikacja bez okna (CI, skrypty):
+
+```powershell
+medal-desktop.exe --update-check --report "$env:TEMP\update.txt"
+# kod 0 = sprawdzone, 2 = błąd sieci/źródła
+```
+
+## Weryfikacja po buildzie
+
+```powershell
+medal-desktop.exe --selftest-ui --report "$env:TEMP\ui.txt"
+```
+
+`--selftest-ui` rysuje **każdą** stronę do bufora pamięci, sprawdza, że klatka
+nie jest pusta, że nawigacja i przyciski paska tytułu istnieją, że ikona
+zasobnika została zarejestrowana, a log powstał — i zapisuje raport (kod 3 =
+błąd). Job `desktop UI (Windows)` w CI robi dodatkowo:
+
+1. `cargo build --release --bin medal --bin medal-desktop`,
+2. sprawdzenie zasobów `.exe` (ikona, `FileVersion`, `OriginalFilename`),
+3. `--selftest-ui` + walidacja raportu (wszystkie 5 stron),
+4. brak wpisów `ERROR` w logu,
+5. start okna (`--start-hidden`), 4 s życia, brak crasha, zamknięcie,
+6. `--update-check` z raportem,
+7. zbudowanie instalatora NSIS (jeśli obraz ma `makensis`),
+8. artefakt `medal-windows-desktop.zip` (+ instalator, jeśli powstał).
+
+## Budowanie ze źródeł
+
+```powershell
+cargo build --release            # medal.exe + medal-desktop.exe
+makensis /DAPP_VERSION=1.5.0 installer\medal.nsi   # dist\medal-desktop-setup.exe
+```
+
+`build.rs` sam składa plik `.res` (ikona, wersja, manifest DPI/long paths)
+i podaje go linkerowi — `rc.exe` nie jest potrzebny.
+
+## Ograniczenia (uczciwie)
+
+* Interfejs jest tylko dla Windows; Linux/macOS mają CLI i TUI
+  (`medal browse`). `medal-desktop` na tych platformach wypisuje komunikat.
+* Okno pokazuje stan bufora z demona `medal run` (IPC na `127.0.0.1`).
+  Jeśli `medal.exe` nie leży obok aplikacji, przycisk „Uruchom bufor” powie
+  o tym wprost — zapis klipu bez działającego bufora nie jest możliwy.
+* Instalator jest per-użytkownik (bez UAC); instalacja „dla wszystkich” to
+  świadomie nieobsługiwany wariant.
+* Podpisywanie kodu (Authenticode) nie jest częścią repozytorium — SmartScreen
+  może ostrzec przy pierwszym uruchomieniu niepodpisanej binarki.

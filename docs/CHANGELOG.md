@@ -3,6 +3,46 @@
 Wersjonowanie: `MAJOR.MINOR.PATCH` — każda wersja to gotowe binarki w
 [Releases](https://github.com/rejson59/medal-in-rust/releases) z `SHA256SUMS.txt`.
 
+## [1.5.0] — 2026-12-19
+
+**Nowe**
+
+- **`medal-desktop` — natywna aplikacja okienkowa (Windows)**: własny pasek tytułu
+  (przeciąganie, dwuklik, Aero Snap, przyciski min/max/zamknij), sidebar z ikonami
+  i pięć stron: Start (stan bufora, kafelki, szybkie akcje), Klipy (lista, otwieranie,
+  folder), Ustawienia, Aktualizacje, Dziennik. Bez zależności: Win32 + GDI.
+- **Motyw**: systemowy (podąża za Windows bez restartu), ciemny i jasny; ciemna ramka
+  DWM ustawiana przed pierwszym pokazaniem okna — brak białego błysku, brak animacji
+  przy „Wyłącz efekty animacji”. Spokojna paleta, jeden wyciszony akcent, siatka 4 px.
+- **Zasobnik**: ikona 16/32/48/256 z tego samego `.ico`, menu z akcjami (otwórz,
+  zapisz klip, start/stop bufora, ustawienia, aktualizacje, zakończ), konfigurowalne
+  „minimalizuj do zasobnika” i „zamykaj do zasobnika”, cichy start `--start-hidden`.
+- **Ustawienia i stan okna** w `%APPDATA%\medal\settings.toml` (zapis atomowy);
+  okno po zmianie monitora/rozdzielczości wraca w widoczne miejsce.
+- **Aktualizacje**: GitHub Releases API albo własny manifest JSON; porównanie wersji,
+  changelog, pobieranie instalatora w tle z postępem (WinHTTP), instalacja po
+  potwierdzeniu; czytelne błędy (brak sieci, limit GitHub, 404, zły JSON).
+- **Log do pliku** (`%LOCALAPPDATA%\medal\logs\medal-desktop.log`) z rotacją 1 MiB,
+  ISO 8601, kontekstem operacji i odpornością na błąd zapisu; podgląd w Dzienniku.
+- **Instalator NSIS** (`installer/medal.nsi`): menu Start (ikona/nazwa z `.exe`),
+  opcjonalny skrót na pulpicie, deinstalator z pytaniem o dane użytkownika.
+- **Zasoby `.exe` bez `rc.exe`**: `build.rs` pisze własny plik `.res` — wielorozmiarowa
+  ikona, `RT_VERSION` (nazwa, wersja, licencja) i manifest (PerMonitorV2, long paths,
+  asInvoker, Common-Controls 6).
+- **Weryfikacja po buildzie**: `medal-desktop --selftest-ui` rysuje wszystkie strony
+  do pamięci i sprawdza elementy; nowy job CI (Windows) weryfikuje zasoby `.exe`,
+  ikonę, brak wpisów `ERROR` w logu, start okna bez crasha, `--update-check`
+  i buduje instalator.
+- `medal-desktop --update-check --report plik` — sprawdzanie aktualizacji bez okna
+  (kod 0 = sprawdzone, 2 = błąd sieci).
+
+**Poprawki**
+
+- `medal status --json` jest teraz źródłem stanu także dla GUI (jedno IPC, zero
+  uruchamiania procesów przy każdym odświeżeniu),
+- logowanie CLI i GUI korzysta z jednego modułu `logging` (rotacja, ISO 8601),
+- ścieżki aplikacji liczone od katalogu `exe` (skróty i instalator nie zależą od CWD).
+
 ## [1.4.0] — 2026-12-19
 
 **Nowe**
