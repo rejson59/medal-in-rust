@@ -30,18 +30,24 @@ impl App {
     }
 
     /// Rejestruje obszar klikalny i zwraca postęp podświetlenia.
+    ///
+    /// Obszar rejestrujemy także dla wyłączonych elementów (z `enabled: false`),
+    /// żeby trafienia w nie nie „przeciekały” do paska tytułu i żeby test po
+    /// buildzie widział komplet elementów strony. Wyłączone nie animują się.
     pub fn hit(&mut self, rect: Rect, action: Action, enabled: bool) -> f32 {
         if rect.width() <= 0 || rect.height() <= 0 {
             return 0.0;
         }
+        self.hotspots.push(super::app::Hotspot {
+            rect,
+            action: action.clone(),
+            enabled,
+        });
         if enabled {
-            self.hotspots.push(super::app::Hotspot {
-                rect,
-                action: action.clone(),
-                enabled,
-            });
+            self.hover_value(&action)
+        } else {
+            0.0
         }
-        self.hover_value(&action)
     }
 
     pub fn hover_value(&mut self, action: &Action) -> f32 {
