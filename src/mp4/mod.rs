@@ -43,6 +43,19 @@ impl TrackInfo {
         }
     }
 
+    /// FourCC of the first sample entry (`avc1`, `hvc1`, `av01`, `mp4a`, ...).
+    ///
+    /// `stsd` layout: size | 'stsd' | version+flags | entry_count | entry...
+    pub fn sample_entry_type(&self) -> [u8; 4] {
+        if self.stsd.len() >= 24 {
+            let mut fourcc = [0u8; 4];
+            fourcc.copy_from_slice(&self.stsd[20..24]);
+            fourcc
+        } else {
+            *b"avc1"
+        }
+    }
+
     #[allow(dead_code)] // API dla przyszlych klientow (seek/edycja)
     pub fn ticks(&self, seconds: f64) -> u64 {
         let raw = seconds * self.timescale as f64;

@@ -7,7 +7,7 @@
 //! with a cryptic message.
 
 use crate::config::Config;
-use crate::ffmpeg::{self, Backend, EncoderKind, Ffmpeg, Plan};
+use crate::ffmpeg::{self, Backend, Codec, EncoderKind, Ffmpeg, Plan};
 use crate::fsutil;
 use crate::mp4::parse::{parse_moov, split_boxes, BoxStream};
 use crate::mp4::write;
@@ -19,11 +19,16 @@ use std::io::BufReader;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-struct Capture {
-    info: MediaInfo,
-    frags: Vec<Arc<Fragment>>,
-    fragments: usize,
-    capture_ms: u128,
+pub struct Capture {
+    pub info: MediaInfo,
+    pub frags: Vec<Arc<Fragment>>,
+    pub fragments: usize,
+    /// Seconds of media that landed in the ring.
+    pub media_seconds: f64,
+    /// Compressed payload bytes (what the ring holds).
+    pub bytes: u64,
+    /// Wall clock time the capture took.
+    pub wall_ms: u128,
 }
 
 fn tail_text(tail: &Arc<Mutex<VecDeque<String>>>) -> String {
@@ -46,8 +51,9 @@ fn tail_text(tail: &Arc<Mutex<VecDeque<String>>>) -> String {
     }
 }
 
-/// Runs one pipeline for ~5 s of media and returns what landed in the ring.
-fn capture(ff: &Ffmpeg, plan: &Plan, buffer_seconds: f64) -> Result<Capture, String> {
+/// Runs one pipeline until `target_secs` of media is buffered (or the wall
+/// clock runs out) and returns what landed in the ring.
+pub fn capture(ff: &Ffmpeg, plan: &Plan, target_secs: f64) -> Result<Capture, String> {
     let started = Instant::now();
     let mut child = ff.run_capture(plan)?;
     let stdout = child
@@ -58,18 +64,20 @@ fn capture(ff: &Ffmpeg, plan: &Plan, buffer_seconds: f64) -> Result<Capture, Str
     let stderr_thread = match child.stderr.take() {
         Some(stderr) => {
             let tail_writer = Arc::clone(&tail);
-            Some(std::thread::spawn(move || {
-                stderr_loop(stderr, tail_writer)
-            }))
+            Some(std::thread::spawn(move || stderr_loop(stderr, tail_writer)))
         }
         None => None,
     };
 
     let mut stream = BoxStream::new(BufReader::with_capacity(1 << 20, stdout));
     let mut pump = Pump::new();
-    let mut ring = ReplayRing::new(buffer_seconds, 256 * 1024 * 1024);
+    let mut ring = ReplayRing::new(target_secs.max(5.0), 512 * 1024 * 1024);
     let mut fragments = 0usize;
-    let deadline = Instant::now() + Duration::from_secs(40);
+    let mut bytes = 0u64;
+    // Encoding cannot run much faster than realtime for a synthetic source, so
+    // allow three times the requested duration plus a fixed grace period.
+    let budget = Duration::from_secs((target_secs * 3.0 + 20.0) as u64);
+    let deadline = Instant::now() + budget;
     let mut stream_error: Option<String> = None;
 
     while Instant::now() < deadline {
@@ -77,8 +85,9 @@ fn capture(ff: &Ffmpeg, plan: &Plan, buffer_seconds: f64) -> Result<Capture, Str
             Ok(Event::Header(_)) => {}
             Ok(Event::Fragment(fragment)) => {
                 fragments += 1;
+                bytes += fragment.bytes();
                 ring.push(Arc::new(fragment));
-                if ring.info().span_secs >= 5.0 {
+                if ring.info().span_secs >= target_secs {
                     break;
                 }
             }
@@ -98,7 +107,11 @@ fn capture(ff: &Ffmpeg, plan: &Plan, buffer_seconds: f64) -> Result<Capture, Str
     }
 
     if let Some(err) = stream_error {
-        return Err(format!("blad strumienia: {} (ffmpeg: {})", err, tail_text(&tail)));
+        return Err(format!(
+            "blad strumienia: {} (ffmpeg: {})",
+            err,
+            tail_text(&tail)
+        ));
     }
     let info = match pump.info() {
         Some(info) => info.clone(),
@@ -115,24 +128,73 @@ fn capture(ff: &Ffmpeg, plan: &Plan, buffer_seconds: f64) -> Result<Capture, Str
             tail_text(&tail)
         ));
     }
+    let media_seconds = ring.info().span_secs;
 
     Ok(Capture {
         info,
-        frags: ring.snapshot(buffer_seconds),
+        frags: ring.snapshot(target_secs.max(5.0)),
         fragments,
-        capture_ms: started.elapsed().as_millis(),
+        media_seconds,
+        bytes,
+        wall_ms: started.elapsed().as_millis(),
     })
 }
 
-pub fn run(cfg: &Config) -> i32 {
-    println!("medal selftest — syntetyczne zrodlo 1280x720@60");
+fn selftest_config(cfg: &Config) -> Config {
     let mut test_cfg = cfg.clone();
+    // CI runners and headless boxes have no audio device; the codec path is
+    // what this test is about.
     test_cfg.audio_enabled = false;
     test_cfg.width = 1280;
     test_cfg.height = 720;
     test_cfg.fps = 60;
     test_cfg.segment_seconds = 2;
     test_cfg.buffer_seconds = 10.0;
+    test_cfg.thumbnail = false;
+    test_cfg.share_hook.clear();
+    test_cfg.share_webhook.clear();
+    test_cfg.open_after_save = false;
+    test_cfg.game_detect = false;
+    test_cfg
+}
+
+/// Plans to try, best first. Only H.264 may fall back to another codec — a
+/// requested `--codec av1` must fail loudly when AV1 is impossible.
+fn plans(cfg: &Config, ff: &Ffmpeg) -> Vec<Plan> {
+    let mut out: Vec<Plan> = Vec::new();
+    match ffmpeg::build_plan(cfg, ff, None, Some(Backend::Synthetic)) {
+        Ok(plan) => out.push(plan),
+        Err(e) => println!("[selftest] auto: {}", e),
+    }
+    let codec = ffmpeg::Codec::from_config(cfg);
+    let fallback = if codec == Codec::H264 {
+        Some(EncoderKind::X264)
+    } else {
+        match codec {
+            Codec::Hevc => Some(EncoderKind::X265),
+            Codec::Av1 => Some(EncoderKind::SvtAv1),
+            Codec::H264 => None,
+        }
+    };
+    if let Some(kind) = fallback {
+        if ff.has_encoder(kind.codec()) {
+            if let Ok(plan) = ffmpeg::build_plan(cfg, ff, Some(kind), Some(Backend::Synthetic)) {
+                if !out.iter().any(|existing| existing.args == plan.args) {
+                    out.push(plan);
+                }
+            }
+        }
+    }
+    out
+}
+
+pub fn run(cfg: &Config) -> i32 {
+    let test_cfg = selftest_config(cfg);
+    let codec = ffmpeg::Codec::from_config(&test_cfg);
+    println!(
+        "medal selftest — syntetyczne zrodlo 1280x720@60, kodek {}",
+        codec.label()
+    );
 
     let ff = match Ffmpeg::detect(&test_cfg) {
         Ok(ff) => ff,
@@ -143,34 +205,20 @@ pub fn run(cfg: &Config) -> i32 {
     };
     println!("[selftest] {}", ff.version);
 
-    // Try the auto-selected hardware encoder first, then fall back to x264.
-    let mut plans: Vec<Plan> = Vec::new();
-    match ffmpeg::build_plan(&test_cfg, &ff, None, Some(Backend::Synthetic)) {
-        Ok(plan) => plans.push(plan),
-        Err(e) => println!("[selftest] auto: {}", e),
-    }
-    if ff.has_encoder("libx264") {
-        if let Ok(plan) = ffmpeg::build_plan(
-            &test_cfg,
-            &ff,
-            Some(EncoderKind::X264),
-            Some(Backend::Synthetic),
-        ) {
-            if !plans.iter().any(|p| p.args == plan.args) {
-                plans.push(plan);
-            }
-        }
-    }
-    if plans.is_empty() {
-        eprintln!("[selftest] ten FFmpeg nie ma zadnego uzytecznego enkodera (potrzebny libx264 lub GPU)");
+    let candidates = plans(&test_cfg, &ff);
+    if candidates.is_empty() {
+        eprintln!(
+            "[selftest] ten FFmpeg nie ma zadnego uzytecznego enkodera dla {}",
+            codec.label()
+        );
         return 2;
     }
 
     let mut captured: Option<(Capture, Plan)> = None;
-    for plan in plans {
+    for plan in candidates {
         println!("[selftest] probuje: {}", plan.summary);
         println!("[selftest] ffmpeg {}", plan.args.join(" "));
-        match capture(&ff, &plan, test_cfg.buffer_seconds) {
+        match capture(&ff, &plan, 5.0) {
             Ok(result) => {
                 captured = Some((result, plan));
                 break;
@@ -197,6 +245,12 @@ pub fn run(cfg: &Config) -> i32 {
     let sample_count = clip.sample_count();
     let duration = clip.duration_secs();
     let payload = clip.payload_bytes();
+    let brand = clip
+        .tracks
+        .iter()
+        .find(|track| track.info.is_video())
+        .map(|track| String::from_utf8_lossy(&track.info.sample_entry_type()).to_string())
+        .unwrap_or_default();
 
     let out_dir = std::env::temp_dir().join("medal-selftest");
     if let Err(e) = fsutil::ensure_dir(&out_dir) {
@@ -230,6 +284,12 @@ pub fn run(cfg: &Config) -> i32 {
         .as_ref()
         .map(|m| !m.tracks.is_empty())
         .unwrap_or(false);
+    // ftyp brand must match the sample entry (hvc1 for HEVC, av01 for AV1).
+    let ftyp_ok = boxes
+        .iter()
+        .find(|b| &b.typ == b"ftyp")
+        .map(|b| b.body.len() >= 4 && &b.body[0..4] == brand.as_bytes())
+        .unwrap_or(false);
 
     println!();
     println!("[selftest] pipeline             : {}", plan.summary);
@@ -237,21 +297,20 @@ pub fn run(cfg: &Config) -> i32 {
     println!("[selftest] probek w klipie      : {}", sample_count);
     println!("[selftest] dlugosc klipu        : {:.2}s", duration);
     println!("[selftest] rozmiar mdat         : {}", fsutil::human_bytes(payload));
+    println!("[selftest] probka kodeka        : {}", brand);
     println!("[selftest] plik                 : {}", path.display());
     println!("[selftest] rozmiar pliku        : {}", fsutil::human_bytes(written));
+    println!("[selftest] czas przechwytywania : {} ms", capture.wall_ms);
     println!(
-        "[selftest] czas przechwytywania : {} ms",
-        capture.capture_ms
-    );
-    println!(
-        "[selftest] pudelka              : ftyp={} moov={} mdat={} (reparse={})",
+        "[selftest] pudelka              : ftyp={} moov={} mdat={} (reparse={}, brand={})",
         has(b"ftyp"),
         has(b"moov"),
         has(b"mdat"),
-        reparse_ok
+        reparse_ok,
+        ftyp_ok
     );
 
-    let ok = has(b"ftyp") && has(b"moov") && has(b"mdat") && reparse_ok && sample_count > 0;
+    let ok = has(b"ftyp") && has(b"moov") && has(b"mdat") && reparse_ok && ftyp_ok && sample_count > 0;
     if ok {
         println!("\n[selftest] OK — pipeline dziala, klip jest poprawnym MP4 (progressive, faststart).");
         0

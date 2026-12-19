@@ -4,11 +4,13 @@
 use crate::config::Config;
 use crate::ffmpeg::{self, Backend, EncoderKind, Ffmpeg, Plan};
 use crate::fsutil;
+use crate::game;
 use crate::hotkey;
 use crate::ipc;
 use crate::mp4::parse::{parse_moov, BoxStream, FragmentParser};
 use crate::mp4::{write, Fragment, MediaInfo};
 use crate::ring::ReplayRing;
+use crate::share;
 use crate::stats::Stats;
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Read};
@@ -21,21 +23,25 @@ use std::time::{Duration, Instant};
 
 pub struct Shared {
     pub cfg: Arc<Config>,
+    pub ffmpeg: Arc<Ffmpeg>,
     pub ring: Mutex<ReplayRing>,
     pub info: Mutex<Option<MediaInfo>>,
     pub stats: Arc<Stats>,
     pub save_lock: Mutex<()>,
     pub last_error: Mutex<String>,
+    pub pipeline: Mutex<String>,
     pub running: AtomicBool,
 }
 
 pub struct SaveResult {
     pub path: PathBuf,
+    pub title: String,
     pub bytes: u64,
     pub seconds: f64,
-    #[allow(dead_code)]
     pub fragments: usize,
     pub elapsed_ms: u64,
+    /// Lines reported by the `[share]` stage (thumbnail, hook, webhook...).
+    pub messages: Vec<String>,
 }
 
 /// Snapshot the ring and write a clip. The ring lock is held only for pointer
@@ -74,19 +80,55 @@ pub fn perform_save(shared: &Shared, seconds: f64, title: &str) -> Result<SaveRe
     fsutil::ensure_dir(&shared.cfg.output_dir)
         .map_err(|e| format!("nie moge utworzyc katalogu klipow: {}", e))?;
 
-    let stamp = fsutil::format_stamp(fsutil::unix_now(), shared.cfg.tz_offset_minutes);
-    let title = fsutil::sanitize_title(title);
+    // "hotkey"/"clip" mean "the user did not name it": use the game window.
+    let requested = title.trim();
+    let anonymous = requested.is_empty()
+        || requested.eq_ignore_ascii_case("hotkey")
+        || requested.eq_ignore_ascii_case("clip");
+    let game = if shared.cfg.game_detect {
+        game::foreground_title()
+    } else {
+        None
+    };
+    let title = if anonymous {
+        game.clone().unwrap_or_else(|| String::from("clip"))
+    } else {
+        requested.to_string()
+    };
+
+    let created = fsutil::unix_now();
+    let stamp = fsutil::format_stamp(created, shared.cfg.tz_offset_minutes);
+    let safe_title = fsutil::sanitize_title(&title);
     let prefix = shared.cfg.title_prefix.trim();
     let stem = if prefix.is_empty() {
-        format!("{}_{}", stamp, title)
+        format!("{}_{}", stamp, safe_title)
     } else {
-        format!("{}_{}_{}", prefix, stamp, title)
+        format!("{}_{}_{}", prefix, stamp, safe_title)
     };
     let path = fsutil::unique_path(&shared.cfg.output_dir, &stem, "mp4");
 
     let bytes = write::write_clip(&clip, &path)
         .map_err(|e| format!("zapis klipu nie powiodl sie: {}", e))?;
+    let seconds = clip.duration_secs();
     let elapsed_ms = started.elapsed().as_millis() as u64;
+
+    let pipeline = match shared.pipeline.lock() {
+        Ok(guard) => guard.clone(),
+        Err(_) => String::new(),
+    };
+    let saved_clip = share::SavedClip {
+        path: &path,
+        title: &title,
+        game: game.as_deref(),
+        seconds,
+        bytes,
+        created_unix: created,
+        pipeline: &pipeline,
+    };
+    let messages = share::after_save(&shared.cfg, &shared.ffmpeg, &saved_clip);
+    for line in &messages {
+        println!("[medal] {}", line);
+    }
 
     shared.stats.saves.fetch_add(1, Ordering::Relaxed);
     shared
@@ -100,10 +142,12 @@ pub fn perform_save(shared: &Shared, seconds: f64, title: &str) -> Result<SaveRe
 
     Ok(SaveResult {
         path,
+        title,
         bytes,
-        seconds: clip.duration_secs(),
+        seconds,
         fragments: frags.len(),
         elapsed_ms,
+        messages,
     })
 }
 
@@ -336,6 +380,13 @@ fn fallback_plan(cfg: &Config, ff: &Ffmpeg, attempt: u32) -> Option<Plan> {
     match attempt {
         1 => ffmpeg::build_plan(cfg, ff, Some(EncoderKind::X264), None).ok(),
         2 => ffmpeg::build_plan(cfg, ff, Some(EncoderKind::X264), cpu_backend).ok(),
+        3 => {
+            // Most likely culprit left: the audio device (unplugged headset,
+            // stopped PulseAudio, dshow name mismatch).
+            let mut silent = cfg.clone();
+            silent.audio_enabled = false;
+            ffmpeg::build_plan(&silent, ff, Some(EncoderKind::X264), cpu_backend).ok()
+        }
         _ => None,
     }
 }
@@ -355,6 +406,7 @@ pub fn run(cfg: Config) -> i32 {
     let stats = Arc::new(Stats::new());
     let shared = Arc::new(Shared {
         cfg: Arc::clone(&cfg),
+        ffmpeg: Arc::new(ff.clone()),
         ring: Mutex::new(ReplayRing::new(
             cfg.buffer_seconds,
             cfg.max_buffer_mb.saturating_mul(1024 * 1024),
@@ -363,6 +415,7 @@ pub fn run(cfg: Config) -> i32 {
         stats: Arc::clone(&stats),
         save_lock: Mutex::new(()),
         last_error: Mutex::new(String::new()),
+        pipeline: Mutex::new(String::new()),
         running: AtomicBool::new(true),
     });
 
@@ -416,6 +469,10 @@ pub fn run(cfg: Config) -> i32 {
         };
         shared.running.store(true, Ordering::SeqCst);
         stats.set_pipeline(&plan.summary);
+        if let Ok(mut slot) = shared.pipeline.lock() {
+            slot.clear();
+            slot.push_str(&plan.summary);
+        }
 
         let mut quit = false;
         let mut requested_restart = false;

@@ -21,6 +21,7 @@ F8  ->  clips/2026-12-19_18-30-05_ace-1v5.mp4      (~40-150 ms)
 | Zapis klipu = ponowne kodowanie = lagi | Klip jest **remuxowany** z już zakodowanych pakietów, wyrównany do klatki kluczowej. Zero dekodowania, zero enkodowania. |
 | Blokada wątku gry przy zapisie | Wątek czytający tylko dopisuje `Arc`-y do pierścienia; zapis dzieje się w tle, a zrzut bufora to klon wskaźników (mikrosekundy). |
 | Stały bitrate = rozmazany ruch | Tryb **stałej jakości** (`-rc vbr -cq 21` / `-qp` / `-crf`) — scena z akcją nie zamienia się w papkę. |
+| H.264 marnuje bitrate | Wybór kodeka: `--codec hevc` lub `--codec av1` (+ `--ten-bit`) — ta sama jakość przy ~30-50% mniejszym pliku, czyli dłuższy bufor w tym samym RAM. |
 | B-frames i długi GOP utrudniają cięcie | `-bf 0`, GOP = 2 s, `-forced-idr 1` — każdy fragment zaczyna się od IDR, więc cięcie jest natychmiastowe i dokładne. |
 
 Bufor jest ograniczony **czasem i bajtami**, więc program nie zje RAM-u, gdy obraz jest bardzo dynamiczny.
@@ -36,10 +37,12 @@ Bufor jest ograniczony **czasem i bajtami**, więc program nie zje RAM-u, gdy ob
 ## Szybki start
 
 ```bash
-cargo build --release           # jeden plik binarny, zero zależności
-./target/release/medal doctor    # co wykryto: enkoder GPU, źródło obrazu, filtry
-./target/release/medal selftest  # test całego pipeline na syntetycznym źródle
-./target/release/medal run       # start bufora + hotkey
+cargo build --release            # jeden plik binarny, zero zależności
+./target/release/medal doctor     # enkoder GPU, źródło obrazu, audio, filtry
+./target/release/medal selftest   # test pipeline'u na syntetycznym źródle
+./target/release/medal bench      # ile zapasu ma enkoder + ile RAM zje bufor
+./target/release/medal audio      # lista urządzeń audio (pętla systemowa + mikrofony)
+./target/release/medal run        # start bufora + hotkey
 ```
 
 W drugim terminalu (albo pod skrótem):
@@ -47,8 +50,14 @@ W drugim terminalu (albo pod skrótem):
 ```bash
 medal save --seconds 30 --title "ace"   # zapisz klip z ostatnich 30 s
 medal status                            # bitrate, zajętość bufora, liczba klipów
+medal clips                             # lista klipów (czas, rozmiar, gra)
+medal open                              # otwórz ostatni klip w odtwarzaczu
 medal stop                              # czyste zamknięcie
 ```
+
+Dźwięk działa od razu: `audio.device = "auto"` wybiera pętlę systemową (co gra gra),
+`--mic auto` dokłada mikrofon zmiksowany przez `amix`. Nagłówek klipu bierze się z okna gry
+(`game_detect`), więc plik nazywa się np. `2026-12-19_18-30-05_Elden Ring.mp4`.
 
 Konfiguracja: `medal config` tworzy `medal.toml`, potem `medal run`.
 
@@ -62,11 +71,14 @@ fps = 60
 width = 0                # 0 = natywna rozdzielczość (najszybciej)
 height = 0
 monitor = 0              # numer monitora (Windows: ddagrab output_idx)
-capture_backend = "auto" # auto | ddagrab | gdigrab | x11grab | kmsgrab
+capture_backend = "auto" # auto | ddagrab | gdigrab | x11grab | kmsgrab | custom
 display = ":0.0"         # Linux/X11
+custom_args = ""         # dla capture_backend = "custom": własne "-f ... -i ..."
 
 [encode]
-encoder = "auto"         # auto | nvenc | nvenc_hevc | amf | qsv | vaapi | videotoolbox | x264
+encoder = "auto"         # auto | nvenc | nvenc_hevc | nvenc_av1 | amf | qsv | vaapi | x264 | x265 | svtav1
+codec = "h264"           # h264 | hevc | av1 — kodek dla enkodera `auto`
+ten_bit = false          # 10-bit (hevc/av1): mniej bitów przy tej samej jakości
 quality = 21             # stała jakość: mniej = lepiej i większe pliki
 preset = "p4"            # GPU: p1..p7, CPU: ultrafast..veryslow
 segment_seconds = 2      # długość fragmentu / GOP
@@ -74,8 +86,15 @@ max_bitrate_kbps = 0     # 0 = bez limitu (tylko stała jakość)
 
 [audio]
 enabled = true
-device = ""              # Windows: nazwa urządzenia dshow, Linux: źródło PulseAudio
-mic_device = ""          # opcjonalnie drugi input -> amix
+device = "auto"          # auto = pętla systemowa | none | nazwa urządzenia (dshow/pulse)
+mic_device = "none"      # auto = domyślny mikrofon | none | nazwa urządzenia
+
+[share]
+thumbnail = true         # miniatura JPEG obok klipu
+open_after = false       # otwórz klip po zapisie
+game_detect = true       # nazwa klipu z tytułu okna gry
+hook = ""                # np. "scp {file} serwer:~/klipy/"  ({file} {thumb} {title} {seconds} {game})
+webhook = ""             # URL webhooka Discorda (upload przez `curl`)
 
 [hotkey]
 key = "F8"               # F1..F12, "off" = tylko `medal save`
@@ -121,42 +140,61 @@ Szczegóły implementacji (muxer, wybór klatki kluczowej, edycje A/V): [`docs/A
 
 **Windows** — domyślnie `ddagrab` (D3D11 Desktop Duplication) + NVENC/AMF/QSV, czyli pełna ścieżka GPU.
 Hotkey czytany przez `GetAsyncKeyState` (nie zabiera klawisza grze). Jeśli FFmpeg nie ma `ddagrab`,
-automatyczny fallback na `gdigrab`. Audio systemowe przez `dshow` (np. VB-Cable / Stereo Mix).
+automatyczny fallback na `gdigrab`. Nazwa klipu pochodzi z `GetForegroundWindow`.
+Audio systemowe przez `dshow`: `medal audio` pokaże, co jest dostępne — jeśli nie masz pętli
+(`virtual-audio-capturer`, Stereo Mix, VB-Cable), zainstaluj jeden z nich.
 
 **Linux** — `x11grab` (XShm) albo `kmsgrab` (DRM, GPU) + NVENC/VA-API. Audio przez PulseAudio.
 Hotkey wymaga grupy `input` (`sudo usermod -aG input $USER`), inaczej użyj `medal save` (można podpiąć
-pod skrót w menedżerze okien). **Wayland**: użyj `capture_backend = "kmsgrab"` lub poczekaj na
-backend xdg-desktop-portal (roadmapa).
+pod skrót w menedżerze okien). **Wayland**: `auto` wybierze `kmsgrab` gdy nie ma `DISPLAY`; alternatywnie
+`capture_backend = "custom"` + `capture.custom_args` z własnym helperem (np. `wf-recorder`).
+Natywny backend xdg-desktop-portal/PipeWire jest w roadmapie.
 
 **macOS** — `avfoundation` + VideoToolbox, sterowanie przez `medal save`.
 
 ## Diagnostyka
 
 ```bash
-medal doctor     # wykryte enkodery GPU, filtry, źródło obrazu, szacowany RAM
+medal doctor     # enkodery GPU (H.264/HEVC/AV1), filtry, źródła, audio, szacowany RAM
 medal selftest   # syntetyczne 720p60 -> bufor -> klip -> ponowny parse pliku
+medal bench      # realny zapas enkodera (x realtime), bitrate, RAM bufora, czas zapisu
+medal audio      # urządzenia audio: pętla systemowa vs mikrofony
 medal status     # na żywo: kbit/s, zajętość bufora, czas ostatniego zapisu
 ```
 
 `selftest` nie potrzebuje gry: generuje obraz, przetwarza go całym pipeline'em i sprawdza, czy
-zapisany plik jest poprawnym, odtwarzalnym MP4 (obecność `ftyp`/`moov`/`mdat` + re-parse `moov`).
+zapisany plik jest poprawnym, odtwarzalnym MP4 (obecność `ftyp`/`moov`/`mdat`, re-parse `moov`
+oraz zgodność `ftyp` z próbką kodeka: `avc1`/`hvc1`/`av01`). `--codec hevc` i `--codec av1`
+testują ścieżki x265 i SVT-AV1.
+
+`bench` odpowiada na pytanie „czy to zabiera klatki”: mierzy, ile sekund materiału enkoder
+produkuje na sekundę czasu rzeczywistego (zapas), jaki daje bitrate, ile RAM-u potrzebuje bufor
+przy Twoich ustawieniach i ile trwa zapis klipu.
 
 ## Ograniczenia (uczciwie)
 
 * To jest **klipier lokalny** — nie ma chmury, kanałów, komentarzy ani aplikacji mobilnej medal.tv.
-  Klipy lądują w katalogu (i można je dalej wrzucać np. skryptem do Discorda/YouTube).
+  Klipy lądują w katalogu; `share.hook` / `share.webhook` potrafią je od razu wypchnąć
+  (Discord, `scp`, S3 przez `aws s3 cp`, cokolwiek jako polecenie), ale nie ma własnego hostingu.
 * Brak nagrywania całego meczu „od startu” i brak trybu „clip z 4K120” na sprzęcie, który tego nie koduje.
 * Enkodery sprzętowe wymagają aktualnych sterowników; gdy ich nie ma, program zejdzie na x264
   (koszt CPU), co widać w `medal doctor`.
-* Wayland (GNOME/KDE) nie ma jeszcze natywnego backendu — patrz roadmapa.
+* Wayland (GNOME/KDE) nie ma jeszcze natywnego backendu portalowego — działa `kmsgrab`
+  albo `capture_backend = "custom"` z zewnętrznym helperem.
+* Audio systemowe na Windows wymaga pętli zwrotnej (Stereo Mix / VB-Cable / `virtual-audio-capturer`) —
+  to ograniczenie dshow, nie programu; `medal audio` pokazuje, czego brakuje.
 
 ## Roadmapa
 
-- [ ] backend `xdg-desktop-portal` (Wayland)
-- [ ] podgląd ostatniego klipu (miniatura + skrót „otwórz”)
-- [ ] eksport do WebM/AV1 (SVT-AV1 przez GPU)
-- [ ] auto-upload (Discord webhook, S3/Supabase, YouTube)
+- [x] auto-wybór audio (pętla systemowa + mikrofon, `medal audio`)
+- [x] AV1 / HEVC + 10-bit (`--codec`, `--ten-bit`), `ftyp` i próbka kodeka spójne w MP4
+- [x] miniatura JPEG, metadane JSON, `medal clips` / `medal open`
+- [x] hook po zapisie (webhook Discorda / dowolne polecenie)
+- [x] `medal bench` — pomiar zapasu enkodera i RAM-u bufora
+- [x] `capture_backend = "custom"` (furtka dla Wayland/PipeWire)
+- [ ] natywny backend `xdg-desktop-portal` (Wayland bez helperów)
 - [ ] zapis audio w dwóch ścieżkach (gra/mikrofon osobno) do późniejszego miksowania
+- [ ] podgląd/edycja klipu w terminalu (przycinanie bez re-encode)
 
 ## Licencja
 

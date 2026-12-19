@@ -29,10 +29,17 @@ pub struct Config {
     pub vaapi_device: String,
     /// DRM card used by the `kmsgrab` backend.
     pub drm_device: String,
+    /// Raw FFmpeg input arguments, used when `capture_backend = "custom"`
+    /// (e.g. Wayland/PipeWire via an external helper: `-f rawvideo ... -i -`).
+    pub custom_args: String,
 
     // --- encoding ----------------------------------------------------------
     /// `auto` | `nvenc` | `nvenc_hevc` | `amf` | `amf_hevc` | `qsv` | `vaapi` | `videotoolbox` | `x264` | `x265`
     pub encoder: String,
+    /// Codec family the `auto` encoder should target: `h264` | `hevc` | `av1`.
+    pub codec: String,
+    /// 10-bit encoding (hevc/av1 only): same quality with ~10-20% fewer bits.
+    pub ten_bit: bool,
     /// Constant-quality value (CQ/QP/CRF). Lower = better quality, bigger files.
     pub quality: u32,
     /// Optional cap in kbit/s (0 = uncapped CQ mode).
@@ -45,9 +52,24 @@ pub struct Config {
     // --- audio -------------------------------------------------------------
     pub audio_enabled: bool,
     /// Windows: dshow device name. Linux: pulse source name.
+    /// `auto` picks the loopback/monitor device, `none` disables audio.
     pub audio_device: String,
     /// Optional second input mixed into the clip (microphone).
+    /// `auto` picks the default microphone, `none` disables it.
     pub mic_device: String,
+
+    // --- sharing -----------------------------------------------------------
+    /// Shell command run after every save; `{file}`, `{thumb}`, `{title}`,
+    /// `{seconds}` and `{bytes}` are substituted.
+    pub share_hook: String,
+    /// Discord-compatible webhook URL (uploaded with `curl`).
+    pub share_webhook: String,
+    /// Write a JPEG thumbnail next to every clip.
+    pub thumbnail: bool,
+    /// Open the clip in the system player right after saving.
+    pub open_after_save: bool,
+    /// Name clips after the foreground window (the game) when no title is given.
+    pub game_detect: bool,
 
     // --- interaction -------------------------------------------------------
     /// `F8`-`F12`, `F1`..`F12` supported out of the box.
@@ -86,14 +108,22 @@ impl Default for Config {
             display: String::from(":0.0"),
             vaapi_device: String::from("/dev/dri/renderD128"),
             drm_device: String::from("/dev/dri/card0"),
+            custom_args: String::new(),
             encoder: String::from("auto"),
+            codec: String::from("h264"),
+            ten_bit: false,
             quality: 21,
             max_bitrate_kbps: 0,
             preset: String::from("p4"),
             segment_seconds: 2,
             audio_enabled: true,
-            audio_device: String::new(),
-            mic_device: String::new(),
+            audio_device: String::from("auto"),
+            mic_device: String::from("none"),
+            share_hook: String::new(),
+            share_webhook: String::new(),
+            thumbnail: true,
+            open_after_save: false,
+            game_detect: true,
             hotkey: String::from("F8"),
             hotkey_linux_code: 66,
             hotkey_device: String::from("/dev/input/event0"),
@@ -222,6 +252,42 @@ impl Config {
                 self.control_token = unquote(value);
                 return Ok(());
             }
+            "share.hook" => {
+                self.share_hook = unquote(value);
+                return Ok(());
+            }
+            "share.webhook" => {
+                self.share_webhook = unquote(value);
+                return Ok(());
+            }
+            "share.thumbnail" => {
+                self.thumbnail = parse_bool(value).ok_or("oczekiwano true/false")?;
+                return Ok(());
+            }
+            "share.open_after" | "share.open_after_save" => {
+                self.open_after_save = parse_bool(value).ok_or("oczekiwano true/false")?;
+                return Ok(());
+            }
+            "share.game_detect" => {
+                self.game_detect = parse_bool(value).ok_or("oczekiwano true/false")?;
+                return Ok(());
+            }
+            "share.mic_device" => {
+                self.mic_device = unquote(value);
+                return Ok(());
+            }
+            "capture.custom_args" => {
+                self.custom_args = unquote(value);
+                return Ok(());
+            }
+            "encode.codec" => {
+                self.codec = unquote(value).to_ascii_lowercase();
+                return Ok(());
+            }
+            "encode.ten_bit" | "encode.10bit" => {
+                self.ten_bit = parse_bool(value).ok_or("oczekiwano true/false")?;
+                return Ok(());
+            }
             _ => {}
         }
         // Accept both `buffer_seconds` and `capture.buffer_seconds`.
@@ -246,6 +312,11 @@ impl Config {
             "vaapi_device" => self.vaapi_device = unquote(value),
             "drm_device" => self.drm_device = unquote(value),
             "encoder" => self.encoder = unquote(value).to_ascii_lowercase(),
+            "codec" => self.codec = unquote(value).to_ascii_lowercase(),
+            "ten_bit" | "10bit" => {
+                self.ten_bit = parse_bool(value).ok_or("oczekiwano true/false")?
+            }
+            "custom_args" | "input_args" => self.custom_args = unquote(value),
             "quality" => self.quality = parse_u64(value).ok_or("oczekiwano liczby")? as u32,
             "max_bitrate_kbps" | "bitrate_kbps" => {
                 self.max_bitrate_kbps = parse_u64(value).ok_or("oczekiwano liczby")? as u32
@@ -259,6 +330,13 @@ impl Config {
             }
             "audio_device" => self.audio_device = unquote(value),
             "mic_device" => self.mic_device = unquote(value),
+            "share_hook" | "hook" => self.share_hook = unquote(value),
+            "share_webhook" | "webhook" => self.share_webhook = unquote(value),
+            "thumbnail" => self.thumbnail = parse_bool(value).ok_or("oczekiwano true/false")?,
+            "open_after_save" => {
+                self.open_after_save = parse_bool(value).ok_or("oczekiwano true/false")?
+            }
+            "game_detect" => self.game_detect = parse_bool(value).ok_or("oczekiwano true/false")?,
             "hotkey" => self.hotkey = unquote(value).to_ascii_uppercase(),
             "hotkey_linux_code" => {
                 self.hotkey_linux_code = parse_u64(value).ok_or("oczekiwano liczby")? as u16
@@ -310,6 +388,29 @@ impl Config {
             self.width = 0;
             self.height = 0;
         }
+        self.codec = self.codec.trim().to_ascii_lowercase();
+        if self.codec.is_empty() {
+            self.codec = String::from("h264");
+        }
+        if !matches!(self.codec.as_str(), "h264" | "hevc" | "h265" | "av1") {
+            return Err(format!(
+                "codec = \"{}\" jest nieznany (dozwolone: h264, hevc, av1)",
+                self.codec
+            ));
+        }
+        if self.codec == "h265" {
+            self.codec = String::from("hevc");
+        }
+        if self.ten_bit && self.codec == "h264" {
+            return Err(String::from(
+                "ten_bit = true wymaga codec = \"hevc\" lub \"av1\" (H.264 10-bit nie jest wspierany)",
+            ));
+        }
+        if self.capture_backend == "custom" && self.custom_args.trim().is_empty() {
+            return Err(String::from(
+                "capture_backend = \"custom\" wymaga capture.custom_args (np. \"-f x11grab -i :0.0\")",
+            ));
+        }
         Ok(())
     }
 
@@ -338,8 +439,11 @@ impl Config {
         let _ = writeln!(s, "display = \"{}\"", self.display);
         let _ = writeln!(s, "vaapi_device = \"{}\"", self.vaapi_device);
         let _ = writeln!(s, "drm_device = \"{}\"", self.drm_device);
+        let _ = writeln!(s, "custom_args = \"{}\"", self.custom_args);
         s.push_str("\n[encode]\n");
         let _ = writeln!(s, "encoder = \"{}\"", self.encoder);
+        let _ = writeln!(s, "codec = \"{}\"", self.codec);
+        let _ = writeln!(s, "ten_bit = {}", self.ten_bit);
         let _ = writeln!(s, "quality = {}", self.quality);
         let _ = writeln!(s, "max_bitrate_kbps = {}", self.max_bitrate_kbps);
         let _ = writeln!(s, "preset = \"{}\"", self.preset);
@@ -348,6 +452,12 @@ impl Config {
         let _ = writeln!(s, "enabled = {}", self.audio_enabled);
         let _ = writeln!(s, "device = \"{}\"", self.audio_device);
         let _ = writeln!(s, "mic_device = \"{}\"", self.mic_device);
+        s.push_str("\n[share]\n");
+        let _ = writeln!(s, "thumbnail = {}", self.thumbnail);
+        let _ = writeln!(s, "open_after = {}", self.open_after_save);
+        let _ = writeln!(s, "game_detect = {}", self.game_detect);
+        let _ = writeln!(s, "hook = \"{}\"", self.share_hook);
+        let _ = writeln!(s, "webhook = \"{}\"", self.share_webhook);
         s.push_str("\n[hotkey]\n");
         let _ = writeln!(s, "key = \"{}\"", self.hotkey);
         let _ = writeln!(s, "linux_code = {}", self.hotkey_linux_code);
@@ -388,6 +498,29 @@ mod tests {
         assert_eq!(cfg.encoder, "nvenc");
         assert_eq!(cfg.quality, 18);
         assert!(!cfg.audio_enabled);
+    }
+
+    #[test]
+    fn example_config_parses() {
+        let text = include_str!("../config.example.toml");
+        let cfg = Config::from_str_with(text, Config::default())
+            .expect("config.example.toml musi sie parsowac");
+        assert_eq!(cfg.codec, "h264");
+        assert_eq!(cfg.audio_device, "auto");
+        assert_eq!(cfg.mic_device, "none");
+        assert!(cfg.thumbnail);
+    }
+
+    #[test]
+    fn rejects_ten_bit_h264() {
+        let text = "[encode]\ncodec = \"h264\"\nten_bit = true\n";
+        assert!(Config::from_str_with(text, Config::default()).is_err());
+    }
+
+    #[test]
+    fn custom_backend_needs_args() {
+        let text = "[capture]\ncapture_backend = \"custom\"\n";
+        assert!(Config::from_str_with(text, Config::default()).is_err());
     }
 
     #[test]

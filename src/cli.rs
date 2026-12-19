@@ -15,6 +15,11 @@ pub struct Args {
     pub buffer_seconds: Option<f64>,
     pub output: Option<PathBuf>,
     pub quality: Option<u32>,
+    pub codec: Option<String>,
+    pub ten_bit: bool,
+    pub mic: Option<String>,
+    pub audio: Option<String>,
+    pub no_audio: bool,
     pub no_hotkey: bool,
     pub help: bool,
 }
@@ -34,6 +39,11 @@ impl Args {
             buffer_seconds: None,
             output: None,
             quality: None,
+            codec: None,
+            ten_bit: false,
+            mic: None,
+            audio: None,
+            no_audio: false,
             no_hotkey: false,
             help: false,
         }
@@ -106,6 +116,11 @@ pub fn parse(argv: &[String]) -> Result<Args, String> {
             "help" | "h" | "?" => out.help = true,
             "version" | "v" => out.command = String::from("version"),
             "no-hotkey" => out.no_hotkey = true,
+            "no-audio" | "mute" => out.no_audio = true,
+            "ten-bit" | "10bit" | "hdr" => out.ten_bit = true,
+            "codec" => out.codec = value_of(inline, argv, &mut idx),
+            "mic" | "microphone" => out.mic = value_of(inline, argv, &mut idx),
+            "audio" | "audio-device" => out.audio = value_of(inline, argv, &mut idx),
             "config" | "c" => out.config = value_of(inline, argv, &mut idx).map(PathBuf::from),
             "port" => {
                 out.port = value_of(inline, argv, &mut idx)

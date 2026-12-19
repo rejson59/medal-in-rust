@@ -70,12 +70,16 @@ pub fn trigger_save(shared: &Shared) {
     match perform_save(shared, seconds, "hotkey") {
         Ok(result) => {
             println!(
-                "[medal] KLIP ZAPISANY: {} ({:.1}s, {}) w {} ms",
+                "[medal] KLIP ZAPISANY: {} \"{}\" ({:.1}s, {}) w {} ms",
                 result.path.display(),
+                result.title,
                 result.seconds,
                 crate::fsutil::human_bytes(result.bytes),
                 result.elapsed_ms
             );
+            for line in &result.messages {
+                println!("[medal] {}", line);
+            }
         }
         Err(e) => {
             println!("[medal] nie udalo sie zapisac klipu: {}", e);

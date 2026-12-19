@@ -8,21 +8,60 @@
 //!  3. constant quality instead of a fixed bitrate, so motion-heavy scenes do
 //!     not turn into mush.
 
+use crate::audio;
 use crate::config::Config;
 use std::path::PathBuf;
 use std::process::Command;
+
+/// Codec family requested by `[encode] codec`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Codec {
+    H264,
+    Hevc,
+    Av1,
+}
+
+impl Codec {
+    pub fn parse(text: &str) -> Option<Codec> {
+        match text.trim().to_ascii_lowercase().as_str() {
+            "" | "h264" | "avc" | "avc1" => Some(Codec::H264),
+            "hevc" | "h265" | "hvc1" | "hev1" => Some(Codec::Hevc),
+            "av1" | "av01" => Some(Codec::Av1),
+            _ => None,
+        }
+    }
+
+    pub fn from_config(cfg: &Config) -> Codec {
+        Codec::parse(&cfg.codec).unwrap_or(Codec::H264)
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Codec::H264 => "H.264",
+            Codec::Hevc => "HEVC/H.265",
+            Codec::Av1 => "AV1",
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EncoderKind {
     NvencH264,
     NvencHevc,
+    NvencAv1,
     AmfH264,
     AmfHevc,
+    AmfAv1,
     QsvH264,
+    QsvHevc,
+    QsvAv1,
     VaapiH264,
+    VaapiHevc,
+    VaapiAv1,
     VideoToolbox,
     X264,
     X265,
+    SvtAv1,
 }
 
 impl EncoderKind {
@@ -30,13 +69,20 @@ impl EncoderKind {
         match self {
             EncoderKind::NvencH264 => "h264_nvenc",
             EncoderKind::NvencHevc => "hevc_nvenc",
+            EncoderKind::NvencAv1 => "av1_nvenc",
             EncoderKind::AmfH264 => "h264_amf",
             EncoderKind::AmfHevc => "hevc_amf",
+            EncoderKind::AmfAv1 => "av1_amf",
             EncoderKind::QsvH264 => "h264_qsv",
+            EncoderKind::QsvHevc => "hevc_qsv",
+            EncoderKind::QsvAv1 => "av1_qsv",
             EncoderKind::VaapiH264 => "h264_vaapi",
+            EncoderKind::VaapiHevc => "hevc_vaapi",
+            EncoderKind::VaapiAv1 => "av1_vaapi",
             EncoderKind::VideoToolbox => "h264_videotoolbox",
             EncoderKind::X264 => "libx264",
             EncoderKind::X265 => "libx265",
+            EncoderKind::SvtAv1 => "libsvtav1",
         }
     }
 
@@ -44,77 +90,160 @@ impl EncoderKind {
         match self {
             EncoderKind::NvencH264 => "NVENC H.264 (GPU)",
             EncoderKind::NvencHevc => "NVENC HEVC (GPU)",
+            EncoderKind::NvencAv1 => "NVENC AV1 (GPU)",
             EncoderKind::AmfH264 => "AMD AMF H.264 (GPU)",
             EncoderKind::AmfHevc => "AMD AMF HEVC (GPU)",
+            EncoderKind::AmfAv1 => "AMD AMF AV1 (GPU)",
             EncoderKind::QsvH264 => "Intel QuickSync H.264 (GPU)",
+            EncoderKind::QsvHevc => "Intel QuickSync HEVC (GPU)",
+            EncoderKind::QsvAv1 => "Intel QuickSync AV1 (GPU)",
             EncoderKind::VaapiH264 => "VA-API H.264 (GPU)",
+            EncoderKind::VaapiHevc => "VA-API HEVC (GPU)",
+            EncoderKind::VaapiAv1 => "VA-API AV1 (GPU)",
             EncoderKind::VideoToolbox => "VideoToolbox H.264 (GPU)",
             EncoderKind::X264 => "x264 (CPU)",
             EncoderKind::X265 => "x265 (CPU)",
+            EncoderKind::SvtAv1 => "SVT-AV1 (CPU)",
         }
     }
 
-    pub fn is_nvenc(self) -> bool {
-        matches!(self, EncoderKind::NvencH264 | EncoderKind::NvencHevc)
-    }
-
-    pub fn needs_hwupload(self) -> bool {
-        matches!(self, EncoderKind::VaapiH264)
+    pub fn family(self) -> Codec {
+        match self {
+            EncoderKind::NvencH264
+            | EncoderKind::AmfH264
+            | EncoderKind::QsvH264
+            | EncoderKind::VaapiH264
+            | EncoderKind::VideoToolbox
+            | EncoderKind::X264 => Codec::H264,
+            EncoderKind::NvencHevc | EncoderKind::AmfHevc | EncoderKind::QsvHevc
+            | EncoderKind::VaapiHevc | EncoderKind::X265 => Codec::Hevc,
+            EncoderKind::NvencAv1
+            | EncoderKind::AmfAv1
+            | EncoderKind::QsvAv1
+            | EncoderKind::VaapiAv1
+            | EncoderKind::SvtAv1 => Codec::Av1,
+        }
     }
 
     pub fn is_hevc(self) -> bool {
+        self.family() == Codec::Hevc
+    }
+
+    pub fn is_nvenc(self) -> bool {
         matches!(
             self,
-            EncoderKind::NvencHevc | EncoderKind::AmfHevc | EncoderKind::X265
+            EncoderKind::NvencH264 | EncoderKind::NvencHevc | EncoderKind::NvencAv1
+        )
+    }
+
+    pub fn needs_hwupload(self) -> bool {
+        matches!(
+            self,
+            EncoderKind::VaapiH264 | EncoderKind::VaapiHevc | EncoderKind::VaapiAv1
         )
     }
 
     #[allow(dead_code)]
     pub fn is_cpu(self) -> bool {
-        matches!(self, EncoderKind::X264 | EncoderKind::X265)
+        matches!(
+            self,
+            EncoderKind::X264 | EncoderKind::X265 | EncoderKind::SvtAv1
+        )
     }
 
     pub fn from_name(name: &str) -> Option<EncoderKind> {
-        match name {
+        match name.trim().to_ascii_lowercase().as_str() {
             "nvenc" | "h264_nvenc" | "nvidia" => Some(EncoderKind::NvencH264),
-            "nvenc_hevc" | "hevc_nvenc" | "nvenc_hevc265" => Some(EncoderKind::NvencHevc),
+            "nvenc_hevc" | "hevc_nvenc" => Some(EncoderKind::NvencHevc),
+            "nvenc_av1" | "av1_nvenc" => Some(EncoderKind::NvencAv1),
             "amf" | "h264_amf" | "amd" => Some(EncoderKind::AmfH264),
             "amf_hevc" | "hevc_amf" => Some(EncoderKind::AmfHevc),
+            "amf_av1" | "av1_amf" => Some(EncoderKind::AmfAv1),
             "qsv" | "h264_qsv" | "intel" => Some(EncoderKind::QsvH264),
+            "qsv_hevc" | "hevc_qsv" => Some(EncoderKind::QsvHevc),
+            "qsv_av1" | "av1_qsv" => Some(EncoderKind::QsvAv1),
             "vaapi" | "h264_vaapi" => Some(EncoderKind::VaapiH264),
+            "vaapi_hevc" | "hevc_vaapi" => Some(EncoderKind::VaapiHevc),
+            "vaapi_av1" | "av1_vaapi" => Some(EncoderKind::VaapiAv1),
             "videotoolbox" | "h264_videotoolbox" | "vt" => Some(EncoderKind::VideoToolbox),
             "x264" | "libx264" | "cpu" => Some(EncoderKind::X264),
             "x265" | "libx265" => Some(EncoderKind::X265),
+            "svtav1" | "libsvtav1" | "av1" => Some(EncoderKind::SvtAv1),
             _ => None,
         }
-    }
-
-    fn auto_order() -> &'static [(&'static str, EncoderKind)] {
-        AUTO_ORDER
     }
 }
 
 #[cfg(windows)]
-const AUTO_ORDER: &[(&str, EncoderKind)] = &[
+const AUTO_H264: &[(&str, EncoderKind)] = &[
     ("h264_nvenc", EncoderKind::NvencH264),
     ("h264_amf", EncoderKind::AmfH264),
     ("h264_qsv", EncoderKind::QsvH264),
     ("libx264", EncoderKind::X264),
 ];
 
+#[cfg(windows)]
+const AUTO_HEVC: &[(&str, EncoderKind)] = &[
+    ("hevc_nvenc", EncoderKind::NvencHevc),
+    ("hevc_amf", EncoderKind::AmfHevc),
+    ("hevc_qsv", EncoderKind::QsvHevc),
+    ("libx265", EncoderKind::X265),
+];
+
+#[cfg(windows)]
+const AUTO_AV1: &[(&str, EncoderKind)] = &[
+    ("av1_nvenc", EncoderKind::NvencAv1),
+    ("av1_amf", EncoderKind::AmfAv1),
+    ("av1_qsv", EncoderKind::QsvAv1),
+    ("libsvtav1", EncoderKind::SvtAv1),
+];
+
 #[cfg(target_os = "macos")]
-const AUTO_ORDER: &[(&str, EncoderKind)] = &[
+const AUTO_H264: &[(&str, EncoderKind)] = &[
     ("h264_videotoolbox", EncoderKind::VideoToolbox),
     ("libx264", EncoderKind::X264),
 ];
 
+#[cfg(target_os = "macos")]
+const AUTO_HEVC: &[(&str, EncoderKind)] = &[
+    ("hevc_videotoolbox", EncoderKind::VideoToolbox),
+    ("libx265", EncoderKind::X265),
+];
+
+#[cfg(target_os = "macos")]
+const AUTO_AV1: &[(&str, EncoderKind)] = &[("libsvtav1", EncoderKind::SvtAv1)];
+
 #[cfg(all(unix, not(target_os = "macos")))]
-const AUTO_ORDER: &[(&str, EncoderKind)] = &[
+const AUTO_H264: &[(&str, EncoderKind)] = &[
     ("h264_nvenc", EncoderKind::NvencH264),
     ("h264_vaapi", EncoderKind::VaapiH264),
     ("h264_qsv", EncoderKind::QsvH264),
     ("libx264", EncoderKind::X264),
 ];
+
+#[cfg(all(unix, not(target_os = "macos")))]
+const AUTO_HEVC: &[(&str, EncoderKind)] = &[
+    ("hevc_nvenc", EncoderKind::NvencHevc),
+    ("hevc_vaapi", EncoderKind::VaapiHevc),
+    ("hevc_qsv", EncoderKind::QsvHevc),
+    ("libx265", EncoderKind::X265),
+];
+
+#[cfg(all(unix, not(target_os = "macos")))]
+const AUTO_AV1: &[(&str, EncoderKind)] = &[
+    ("av1_nvenc", EncoderKind::NvencAv1),
+    ("av1_vaapi", EncoderKind::VaapiAv1),
+    ("av1_qsv", EncoderKind::QsvAv1),
+    ("libsvtav1", EncoderKind::SvtAv1),
+];
+
+fn auto_candidates(codec: Codec) -> &'static [(&'static str, EncoderKind)] {
+    match codec {
+        Codec::H264 => AUTO_H264,
+        Codec::Hevc => AUTO_HEVC,
+        Codec::Av1 => AUTO_AV1,
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Backend {
@@ -123,7 +252,9 @@ pub enum Backend {
     X11Grab,
     Kmsgrab,
     AvFoundation,
-    /// Synthetic source, used by `medal selftest`.
+    /// Fully user supplied input arguments (`capture_backend = "custom"`).
+    Custom,
+    /// Synthetic source, used by `medal selftest` / `medal bench`.
     Synthetic,
 }
 
@@ -135,15 +266,17 @@ impl Backend {
             Backend::X11Grab => "X11 (XShm)",
             Backend::Kmsgrab => "KMS/DRM (GPU)",
             Backend::AvFoundation => "AVFoundation",
+            Backend::Custom => "custom (wlasne argumenty)",
             Backend::Synthetic => "testsrc2 (syntetyczny)",
         }
     }
 }
 
+#[derive(Clone)]
 pub struct Ffmpeg {
     pub path: PathBuf,
     pub version: String,
-    encoders: Vec<String>,
+    pub encoders: Vec<String>,
 }
 
 impl Ffmpeg {
@@ -315,11 +448,27 @@ fn cpu_preset(cfg: &Config) -> String {
     }
 }
 
+/// SVT-AV1 uses numeric presets 0 (slowest) .. 13 (fastest).
+fn svt_preset(cfg: &Config) -> String {
+    let preset = cfg.preset.trim();
+    if !preset.is_empty() {
+        if let Ok(value) = preset.parse::<u32>() {
+            if value <= 13 {
+                return value.to_string();
+            }
+        }
+    }
+    String::from("10")
+}
+
 fn gpu_preset(cfg: &Config) -> String {
     let preset = cfg.preset.trim();
     if preset.len() == 2
         && preset.starts_with('p')
-        && preset[1..].parse::<u8>().map(|v| (1..=7).contains(&v)).unwrap_or(false)
+        && preset[1..]
+            .parse::<u8>()
+            .map(|v| (1..=7).contains(&v))
+            .unwrap_or(false)
     {
         preset.to_string()
     } else {
@@ -327,14 +476,52 @@ fn gpu_preset(cfg: &Config) -> String {
     }
 }
 
+/// Splits `capture.custom_args` the way a shell would (quotes supported).
+pub fn split_args(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut current = String::new();
+    let mut quote: Option<char> = None;
+    let mut started = false;
+    for ch in text.chars() {
+        match quote {
+            Some(q) => {
+                if ch == q {
+                    quote = None;
+                } else {
+                    current.push(ch);
+                }
+                started = true;
+            }
+            None => {
+                if ch == '"' || ch == '\'' {
+                    quote = Some(ch);
+                    started = true;
+                } else if ch.is_whitespace() {
+                    if started {
+                        out.push(std::mem::take(&mut current));
+                        started = false;
+                    }
+                } else {
+                    current.push(ch);
+                    started = true;
+                }
+            }
+        }
+    }
+    if started {
+        out.push(current);
+    }
+    out
+}
+
 impl EncoderKind {
-    fn video_args(self, cfg: &Config, gop: u32) -> Vec<String> {
+    fn video_args(self, cfg: &Config, gop: u32, deep: bool) -> Vec<String> {
         let q = cfg.quality.to_string();
         let gop = gop.to_string();
         let mut a = Args::new();
         a.pair("-c:v", self.codec());
         match self {
-            EncoderKind::NvencH264 | EncoderKind::NvencHevc => {
+            EncoderKind::NvencH264 | EncoderKind::NvencHevc | EncoderKind::NvencAv1 => {
                 a.pair("-preset", gpu_preset(cfg));
                 a.pair("-tune", "ll");
                 a.pair("-rc", "vbr");
@@ -344,13 +531,20 @@ impl EncoderKind {
                 a.pair("-rc-lookahead", "0");
                 a.pair("-g", gop);
                 a.pair("-bf", "0");
-                a.pair("-forced-idr", "1");
+                if self.family() != Codec::Av1 {
+                    // AV1 NVENC has no usable `-forced-idr` in every build.
+                    a.pair("-forced-idr", "1");
+                }
+                if deep {
+                    a.pair("-pix_fmt", "p010le");
+                    a.pair("-profile:v", "main10");
+                }
                 if cfg.max_bitrate_kbps > 0 {
                     a.pair("-maxrate", format!("{}k", cfg.max_bitrate_kbps));
                     a.pair("-bufsize", format!("{}k", cfg.max_bitrate_kbps * 2));
                 }
             }
-            EncoderKind::AmfH264 | EncoderKind::AmfHevc => {
+            EncoderKind::AmfH264 | EncoderKind::AmfHevc | EncoderKind::AmfAv1 => {
                 a.pair("-usage", "ultralowlatency");
                 a.pair("-quality", "speed");
                 a.pair("-rc", "cqp");
@@ -359,19 +553,30 @@ impl EncoderKind {
                 if self.is_hevc() {
                     a.pair("-qp_b", "26");
                 }
+                if deep {
+                    a.pair("-pix_fmt", "p010le");
+                    a.pair("-profile:v", "main10");
+                }
                 a.pair("-g", gop);
                 a.pair("-bf", "0");
             }
-            EncoderKind::QsvH264 => {
+            EncoderKind::QsvH264 | EncoderKind::QsvHevc | EncoderKind::QsvAv1 => {
                 a.pair("-preset", "veryfast");
                 a.pair("-global_quality", q);
                 a.pair("-look_ahead", "0");
+                if deep {
+                    a.pair("-pix_fmt", "p010le");
+                    a.pair("-profile:v", "main10");
+                }
                 a.pair("-g", gop);
                 a.pair("-bf", "0");
             }
-            EncoderKind::VaapiH264 => {
+            EncoderKind::VaapiH264 | EncoderKind::VaapiHevc | EncoderKind::VaapiAv1 => {
                 a.pair("-rc_mode", "CQP");
                 a.pair("-qp", q);
+                if deep && self.is_hevc() {
+                    a.pair("-profile:v", "main10");
+                }
                 a.pair("-g", gop);
                 a.pair("-bf", "0");
             }
@@ -391,6 +596,22 @@ impl EncoderKind {
                 a.pair("-sc_threshold", "0");
                 a.pair("-bf", "0");
                 a.pair("-threads", "0");
+                if deep {
+                    a.pair("-pix_fmt", "yuv420p10le");
+                    a.pair("-profile:v", "main10");
+                }
+                if self == EncoderKind::X265 {
+                    a.pair("-x265-params", "log-level=error");
+                }
+            }
+            EncoderKind::SvtAv1 => {
+                a.pair("-preset", svt_preset(cfg));
+                a.pair("-crf", q);
+                a.pair("-g", gop);
+                a.pair("-svtav1-params", "tune=0:fast-decode=1:pred-struct=0");
+                if deep {
+                    a.pair("-pix_fmt", "yuv420p10le");
+                }
             }
         }
         if self.is_hevc() {
@@ -404,7 +625,9 @@ pub fn resolve_encoder(cfg: &Config, ff: &Ffmpeg) -> Result<EncoderKind, String>
     if !cfg.encoder.eq_ignore_ascii_case("auto") {
         let kind = EncoderKind::from_name(&cfg.encoder).ok_or_else(|| {
             format!(
-                "nieznany enkoder „{}” (dozwolone: auto, nvenc, nvenc_hevc, amf, qsv, vaapi, videotoolbox, x264, x265)",
+                "nieznany enkoder „{}” (dozwolone: auto, nvenc, nvenc_hevc, nvenc_av1, amf, amf_hevc, \
+                 amf_av1, qsv, qsv_hevc, qsv_av1, vaapi, vaapi_hevc, vaapi_av1, videotoolbox, \
+                 x264, x265, svtav1)",
                 cfg.encoder
             )
         })?;
@@ -416,9 +639,19 @@ pub fn resolve_encoder(cfg: &Config, ff: &Ffmpeg) -> Result<EncoderKind, String>
         }
         return Ok(kind);
     }
-    for (name, kind) in EncoderKind::auto_order() {
+    let codec = Codec::from_config(cfg);
+    for (name, kind) in auto_candidates(codec) {
         if ff.has_encoder(name) {
             return Ok(*kind);
+        }
+    }
+    // Requested codec impossible here: degrade to whatever works rather than
+    // refusing to record.
+    for codec in [Codec::H264, Codec::Hevc, Codec::Av1] {
+        for (name, kind) in auto_candidates(codec) {
+            if ff.has_encoder(name) {
+                return Ok(*kind);
+            }
         }
     }
     Err(String::from(
@@ -428,6 +661,9 @@ pub fn resolve_encoder(cfg: &Config, ff: &Ffmpeg) -> Result<EncoderKind, String>
 
 #[cfg(windows)]
 fn platform_backend(want: &str, auto: bool, ff: &Ffmpeg) -> Result<Backend, String> {
+    if want == "custom" {
+        return Ok(Backend::Custom);
+    }
     if auto || want == "ddagrab" {
         if ff.has_filter("ddagrab") {
             return Ok(Backend::Ddagrab);
@@ -448,6 +684,9 @@ fn platform_backend(want: &str, auto: bool, ff: &Ffmpeg) -> Result<Backend, Stri
 #[cfg(target_os = "macos")]
 fn platform_backend(want: &str, auto: bool, ff: &Ffmpeg) -> Result<Backend, String> {
     let _ = ff;
+    if want == "custom" {
+        return Ok(Backend::Custom);
+    }
     if auto || want == "avfoundation" {
         return Ok(Backend::AvFoundation);
     }
@@ -456,13 +695,8 @@ fn platform_backend(want: &str, auto: bool, ff: &Ffmpeg) -> Result<Backend, Stri
 
 #[cfg(all(unix, not(target_os = "macos")))]
 fn platform_backend(want: &str, auto: bool, ff: &Ffmpeg) -> Result<Backend, String> {
-    if auto || want == "x11grab" || want == "xshm" {
-        if !ff.has_demuxer("x11grab") {
-            return Err(String::from(
-                "ten FFmpeg nie ma wejscia `x11grab` (zainstaluj build z XCB/libxcb)",
-            ));
-        }
-        return Ok(Backend::X11Grab);
+    if want == "custom" {
+        return Ok(Backend::Custom);
     }
     if want == "kmsgrab" {
         if !ff.has_demuxer("kmsgrab") {
@@ -472,8 +706,21 @@ fn platform_backend(want: &str, auto: bool, ff: &Ffmpeg) -> Result<Backend, Stri
         }
         return Ok(Backend::Kmsgrab);
     }
+    if auto || want == "x11grab" || want == "xshm" {
+        if ff.has_demuxer("x11grab") {
+            return Ok(Backend::X11Grab);
+        }
+        if auto && ff.has_demuxer("kmsgrab") && std::env::var_os("DISPLAY").is_none() {
+            // Wayland session without XWayland: DRM capture is the only native
+            // path FFmpeg offers.
+            return Ok(Backend::Kmsgrab);
+        }
+        return Err(String::from(
+            "ten FFmpeg nie ma wejscia `x11grab` (zainstaluj build z XCB/libxcb)",
+        ));
+    }
     Err(format!(
-        "backend `{}` nie jest dostepny na tym systemie (auto, x11grab, kmsgrab)",
+        "backend `{}` nie jest dostepny na tym systemie (auto, x11grab, kmsgrab, custom)",
         want
     ))
 }
@@ -539,6 +786,12 @@ fn add_video_input(a: &mut Args, cfg: &Config, backend: Backend) {
             a.pair("-capture_cursor", "1");
             a.pair("-i", format!("{}:none", cfg.monitor));
         }
+        Backend::Custom => {
+            a.pair("-thread_queue_size", "2048");
+            for token in split_args(&cfg.custom_args) {
+                a.a(token);
+            }
+        }
         Backend::Synthetic => {
             a.pair("-f", "lavfi");
             a.pair(
@@ -553,8 +806,8 @@ fn audio_supported() -> bool {
     cfg!(windows) || cfg!(all(unix, not(target_os = "macos")))
 }
 
-fn add_audio_input(a: &mut Args, cfg: &Config, device: &str) -> bool {
-    let _ = cfg;
+/// Adds one audio input; returns false when this platform cannot record audio.
+fn add_audio_input(a: &mut Args, device: &str) -> bool {
     if device.is_empty() {
         return false;
     }
@@ -562,6 +815,7 @@ fn add_audio_input(a: &mut Args, cfg: &Config, device: &str) -> bool {
     #[cfg(windows)]
     {
         a.pair("-f", "dshow");
+        a.pair("-audio_buffer_size", "50");
         a.pair("-i", format!("audio={}", device));
         true
     }
@@ -573,7 +827,9 @@ fn add_audio_input(a: &mut Args, cfg: &Config, device: &str) -> bool {
     }
     #[cfg(target_os = "macos")]
     {
-        false
+        a.pair("-f", "avfoundation");
+        a.pair("-i", format!(":{}", device));
+        true
     }
 }
 
@@ -586,10 +842,7 @@ pub fn build_plan(
     let encoder = match forced_encoder {
         Some(kind) => {
             if !ff.has_encoder(kind.codec()) {
-                return Err(format!(
-                    "ten FFmpeg nie ma enkodera `{}`",
-                    kind.codec()
-                ));
+                return Err(format!("ten FFmpeg nie ma enkodera `{}`", kind.codec()));
             }
             kind
         }
@@ -600,6 +853,12 @@ pub fn build_plan(
         None => resolve_backend(cfg, ff)?,
     };
 
+    if backend == Backend::Custom && !split_args(&cfg.custom_args).iter().any(|a| a == "-i") {
+        return Err(String::from(
+            "capture.custom_args musi zawierac `-i <wejscie>` (np. \"-f x11grab -i :0.0\")",
+        ));
+    }
+
     let gop = (cfg.fps * cfg.segment_seconds).max(1);
     let mut a = Args::new();
     a.a("-hide_banner");
@@ -609,54 +868,69 @@ pub fn build_plan(
 
     add_video_input(&mut a, cfg, backend);
 
-    let want_audio = cfg.audio_enabled && audio_supported();
+    // ---- audio -------------------------------------------------------------
+    let selection = if cfg.audio_enabled && audio_supported() {
+        audio::resolve(cfg, ff)
+    } else {
+        audio::Selection::default()
+    };
     let mut audio_inputs = 0usize;
-    if want_audio && !cfg.audio_device.is_empty() {
-        if add_audio_input(&mut a, cfg, &cfg.audio_device) {
+    if let Some(device) = selection.system.as_deref() {
+        if add_audio_input(&mut a, device) {
             audio_inputs += 1;
         }
     }
-    if want_audio && !cfg.mic_device.is_empty() {
-        let mic = cfg.mic_device.clone();
-        if add_audio_input(&mut a, cfg, &mic) {
+    if let Some(device) = selection.mic.as_deref() {
+        if add_audio_input(&mut a, device) {
             audio_inputs += 1;
         }
     }
 
     // ---- video filter chain ------------------------------------------------
+    let mut deep = cfg.ten_bit && encoder.family() != Codec::H264;
+    if deep && encoder.is_nvenc() && backend == Backend::Ddagrab && !ff.has_filter("scale_cuda") {
+        // No way to reach 10-bit on the GPU without scale_cuda.
+        deep = false;
+    }
+    let sw_format = if deep { "yuv420p10le" } else { "yuv420p" };
+    let hw_format = if deep { "p010le" } else { "nv12" };
+
     let mut vf: Vec<String> = Vec::new();
     match backend {
         Backend::Ddagrab => {
             if encoder.is_nvenc() && ff.has_filter("hwmap") {
                 // Fully on GPU: D3D11 texture -> CUDA frame -> NVENC.
                 vf.push("hwmap=derive_device=cuda".to_string());
+                if deep && ff.has_filter("scale_cuda") {
+                    vf.push("scale_cuda=format=p010le".to_string());
+                }
             } else if encoder.needs_hwupload() {
                 vf.push("hwdownload".into());
                 vf.push("format=bgra".into());
-                vf.push("format=nv12".into());
+                vf.push(format!("format={}", hw_format));
                 vf.push("hwupload".into());
             } else {
                 // One copy to system memory, still no scaling on the CPU.
                 vf.push("hwdownload".into());
                 vf.push("format=bgra".into());
-                vf.push("format=yuv420p".into());
+                vf.push(format!("format={}", sw_format));
             }
         }
         Backend::Kmsgrab => {
             if encoder.needs_hwupload() {
-                vf.push("format=nv12".into());
+                vf.push(format!("format={}", hw_format));
                 vf.push("hwupload".into());
             } else if encoder.is_nvenc() {
                 vf.push("hwmap=derive_device=cuda".into());
             } else {
                 vf.push("hwdownload".into());
                 vf.push("format=bgra".into());
-                vf.push("format=yuv420p".into());
+                vf.push(format!("format={}", sw_format));
             }
         }
         _ => {
             if encoder.needs_hwupload() {
-                vf.push("format=nv12".into());
+                vf.push(format!("format={}", hw_format));
                 vf.push("hwupload".into());
             }
         }
@@ -670,6 +944,10 @@ pub fn build_plan(
             vf.push(scale);
         }
     }
+    if deep && encoder.is_cpu() {
+        // Make sure the CPU encoder receives 10-bit frames after scaling.
+        vf.push(format!("format={}", sw_format));
+    }
 
     let mut graph: Vec<String> = Vec::new();
     let mut video_map: Option<String> = None;
@@ -680,7 +958,7 @@ pub fn build_plan(
     let mut audio_map: Option<String> = None;
     if audio_inputs == 2 {
         graph.push(String::from(
-            "[1:a][2:a]amix=inputs=2:duration=longest:dropout_transition=0[aout]",
+            "[1:a][2:a]amix=inputs=2:duration=longest:dropout_transition=0:normalize=0[aout]",
         ));
         audio_map = Some(String::from("[aout]"));
     } else if audio_inputs == 1 {
@@ -708,7 +986,7 @@ pub fn build_plan(
     }
 
     // ---- codec args --------------------------------------------------------
-    for arg in encoder.video_args(cfg, gop) {
+    for arg in encoder.video_args(cfg, gop, deep) {
         a.a(arg);
     }
     if audio_map.is_some() {
@@ -719,24 +997,34 @@ pub fn build_plan(
     }
 
     // ---- muxer: fragmented MP4 on stdout -----------------------------------
-    a.pair(
-        "-movflags",
-        "+frag_keyframe+empty_moov+default_base_moof",
-    );
+    a.pair("-movflags", "+frag_keyframe+empty_moov+default_base_moof");
     a.pair("-flush_packets", "1");
     a.pair("-f", "mp4");
     a.a("pipe:1");
 
     let summary = format!(
-        "{} -> {} | {}x{}@{} | CQ {} | GOP {} kl. | audio: {}",
+        "{} -> {}{} | {}x{}@{} | CQ {} | GOP {} kl. | audio: {}",
         backend.label(),
         encoder.label(),
-        if cfg.width > 0 { cfg.width.to_string() } else { String::from("native") },
-        if cfg.height > 0 { cfg.height.to_string() } else { String::from("-") },
+        if deep { " 10-bit" } else { "" },
+        if cfg.width > 0 {
+            cfg.width.to_string()
+        } else {
+            String::from("native")
+        },
+        if cfg.height > 0 {
+            cfg.height.to_string()
+        } else {
+            String::from("-")
+        },
         cfg.fps,
         cfg.quality,
         gop,
-        if audio_map.is_some() { "tak" } else { "nie" }
+        if audio_map.is_some() {
+            selection.describe()
+        } else {
+            String::from("nie")
+        }
     );
 
     Ok(Plan {
@@ -774,13 +1062,67 @@ mod tests {
     }
 
     #[test]
+    fn svt_preset_is_numeric() {
+        let mut cfg = Config::default();
+        assert_eq!(svt_preset(&cfg), "10");
+        cfg.preset = String::from("8");
+        assert_eq!(svt_preset(&cfg), "8");
+        cfg.preset = String::from("p4");
+        assert_eq!(svt_preset(&cfg), "10");
+    }
+
+    #[test]
     fn nvenc_args_are_low_latency() {
         let cfg = Config::default();
-        let args = EncoderKind::NvencH264.video_args(&cfg, 120);
+        let args = EncoderKind::NvencH264.video_args(&cfg, 120, false);
         let joined = args.join(" ");
         assert!(joined.contains("h264_nvenc"));
         assert!(joined.contains("-bf 0"));
         assert!(joined.contains("-g 120"));
         assert!(joined.contains("-zerolatency 1"));
+    }
+
+    #[test]
+    fn hevc_and_av1_tagging() {
+        let cfg = Config::default();
+        let hevc = EncoderKind::NvencHevc.video_args(&cfg, 120, true).join(" ");
+        assert!(hevc.contains("hevc_nvenc"));
+        assert!(hevc.contains("-tag:v hvc1"));
+        assert!(hevc.contains("-pix_fmt p010le"));
+        let av1 = EncoderKind::SvtAv1.video_args(&cfg, 120, false).join(" ");
+        assert!(av1.contains("libsvtav1"));
+        assert!(!av1.contains("hvc1"));
+    }
+
+    #[test]
+    fn splits_custom_args() {
+        assert_eq!(
+            split_args("-f x11grab -i :0.0 -video_size 1920x1080"),
+            vec![
+                "-f",
+                "x11grab",
+                "-i",
+                ":0.0",
+                "-video_size",
+                "1920x1080"
+            ]
+        );
+        assert_eq!(
+            split_args("-f lavfi -i \"testsrc2=size=800x600\""),
+            vec!["-f", "lavfi", "-i", "testsrc2=size=800x600"]
+        );
+    }
+
+    #[test]
+    fn codec_names_round_trip() {
+        assert_eq!(Codec::parse("h264"), Some(Codec::H264));
+        assert_eq!(Codec::parse("H265"), Some(Codec::Hevc));
+        assert_eq!(Codec::parse("AV1"), Some(Codec::Av1));
+        assert_eq!(Codec::parse("mpeg2"), None);
+        assert_eq!(EncoderKind::from_name("av1").map(|k| k.family()), Some(Codec::Av1));
+        assert_eq!(
+            EncoderKind::from_name("hevc_vaapi").map(|k| k.codec()),
+            Some("hevc_vaapi")
+        );
     }
 }

@@ -1,0 +1,399 @@
+//! Post-save side effects: JSON sidecar, JPEG thumbnail, share hook / webhook,
+//! clip listing and opening the result in the system player.
+
+use crate::config::Config;
+use crate::ffmpeg::{self, Ffmpeg};
+use crate::fsutil;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+pub struct SavedClip<'a> {
+    pub path: &'a Path,
+    pub title: &'a str,
+    pub game: Option<&'a str>,
+    pub seconds: f64,
+    pub bytes: u64,
+    pub created_unix: i64,
+    pub pipeline: &'a str,
+}
+
+pub fn sidecar_path(clip: &Path) -> PathBuf {
+    clip.with_extension("json")
+}
+
+pub fn thumbnail_path(clip: &Path) -> PathBuf {
+    clip.with_extension("jpg")
+}
+
+fn json_escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 8);
+    for ch in text.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push(' '),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+fn write_sidecar(clip: &SavedClip) -> Option<PathBuf> {
+    let path = sidecar_path(clip.path);
+    let body = format!(
+        "{{\n  \"file\": \"{}\",\n  \"title\": \"{}\",\n  \"game\": \"{}\",\n  \"seconds\": {:.3},\n  \"bytes\": {},\n  \"created_at\": \"{}\",\n  \"created_unix\": {},\n  \"pipeline\": \"{}\"\n}}\n",
+        json_escape(&file_name(clip.path)),
+        json_escape(clip.title),
+        json_escape(clip.game.unwrap_or("")),
+        clip.seconds,
+        clip.bytes,
+        fsutil::format_stamp(clip.created_unix, 0),
+        clip.created_unix,
+        json_escape(clip.pipeline),
+    );
+    match std::fs::write(&path, body) {
+        Ok(()) => Some(path),
+        Err(_) => None,
+    }
+}
+
+fn file_name(path: &Path) -> String {
+    path.file_name()
+        .map(|name| name.to_string_lossy().to_string())
+        .unwrap_or_default()
+}
+
+/// One JPEG frame ~1 s into the clip, small enough to embed anywhere.
+fn make_thumbnail(ff: &Ffmpeg, clip: &Path, at: f64) -> Option<PathBuf> {
+    let out = thumbnail_path(clip);
+    let seek = if at.is_finite() && at > 0.0 { at } else { 0.5 };
+    let mut command = Command::new(&ff.path);
+    command.args(["-hide_banner", "-v", "error", "-y", "-nostdin"]);
+    command.arg("-ss").arg(format!("{:.2}", seek));
+    command.arg("-i").arg(clip);
+    command.args(["-frames:v", "1", "-vf", "scale=480:-2", "-q:v", "4"]);
+    command.arg(&out);
+    let status = command.output().ok()?.status;
+    if status.success() && out.is_file() {
+        Some(out)
+    } else {
+        None
+    }
+}
+
+fn substitute(template: &str, clip: &SavedClip, thumb: Option<&Path>) -> String {
+    let mut out = template.to_string();
+    let pairs = [
+        ("{file}", clip.path.display().to_string()),
+        (
+            "{thumb}",
+            thumb.map(|p| p.display().to_string()).unwrap_or_default(),
+        ),
+        ("{title}", clip.title.to_string()),
+        ("{game}", clip.game.unwrap_or("").to_string()),
+        ("{seconds}", format!("{:.2}", clip.seconds)),
+        ("{bytes}", clip.bytes.to_string()),
+    ];
+    for (needle, value) in pairs {
+        out = out.replace(needle, &value);
+    }
+    out
+}
+
+fn run_shell(command: &str) -> Result<String, String> {
+    #[cfg(windows)]
+    let mut child = Command::new("cmd").args(["/C", command]).output();
+    #[cfg(not(windows))]
+    let mut child = Command::new("sh").args(["-c", command]).output();
+    match child {
+        Ok(output) => {
+            if output.status.success() {
+                Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+            } else {
+                let err = String::from_utf8_lossy(&output.stderr);
+                Err(err.trim().chars().take(200).collect::<String>())
+            }
+        }
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+/// Discord-style multipart upload through `curl` (no TLS in std).
+fn upload(url: &str, clip: &SavedClip, thumb: Option<&Path>) -> Result<String, String> {
+    let curl = ffmpeg::find_binary("curl")
+        .ok_or_else(|| String::from("brak `curl` w PATH — pomijam webhook"))?;
+    let mut command = Command::new(curl);
+    command.args(["-sS", "-X", "POST"]);
+    let message = format!(
+        "**{}** — {:.0}s, {}{}",
+        clip.title,
+        clip.seconds,
+        fsutil::human_bytes(clip.bytes),
+        clip.game.map(|g| format!(" ({})", g)).unwrap_or_default()
+    );
+    command.arg("-F").arg(format!("content={}", message));
+    command
+        .arg("-F")
+        .arg(format!("file1=@{}", clip.path.display()));
+    if let Some(thumb) = thumb {
+        if thumb.is_file() {
+            command
+                .arg("-F")
+                .arg(format!("file2=@{}", thumb.display()));
+        }
+    }
+    command.arg(url);
+    let output = command
+        .output()
+        .map_err(|e| format!("curl nie wystartowal: {}", e))?;
+    if output.status.success() {
+        Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+    } else {
+        let err = String::from_utf8_lossy(&output.stderr);
+        Err(err.trim().chars().take(200).collect::<String>())
+    }
+}
+
+/// Runs everything configured in `[share]`; returns human readable log lines.
+pub fn after_save(cfg: &Config, ff: &Ffmpeg, clip: &SavedClip) -> Vec<String> {
+    let mut log = Vec::new();
+
+    if let Some(path) = write_sidecar(clip) {
+        log.push(format!("metadane: {}", path.display()));
+    }
+
+    let thumb = if cfg.thumbnail {
+        match make_thumbnail(ff, clip.path, clip.seconds.min(2.0).max(0.5) * 0.5) {
+            Some(path) => {
+                log.push(format!("miniatura: {}", path.display()));
+                Some(path)
+            }
+            None => {
+                log.push(String::from("miniaturę pominieto (ffmpeg nie zrobil klatki)"));
+                None
+            }
+        }
+    } else {
+        None
+    };
+
+    if !cfg.share_hook.trim().is_empty() {
+        let command = substitute(cfg.share_hook.trim(), clip, thumb.as_deref());
+        match run_shell(&command) {
+            Ok(out) => log.push(if out.is_empty() {
+                String::from("hook: ok")
+            } else {
+                format!("hook: {}", out)
+            }),
+            Err(e) => log.push(format!("hook: blad — {}", e)),
+        }
+    }
+
+    if !cfg.share_webhook.trim().is_empty() {
+        match upload(cfg.share_webhook.trim(), clip, thumb.as_deref()) {
+            Ok(body) => {
+                let short: String = body.chars().take(120).collect();
+                log.push(format!(
+                    "webhook: ok{}",
+                    if short.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" ({})", short)
+                    }
+                ))
+            }
+            Err(e) => log.push(format!("webhook: blad — {}", e)),
+        }
+    }
+
+    if cfg.open_after_save {
+        match open_path(clip.path) {
+            Ok(()) => log.push(String::from("otwarto w odtwarzaczu")),
+            Err(e) => log.push(format!("nie moge otworzyc klipu: {}", e)),
+        }
+    }
+
+    log
+}
+
+pub fn open_path(path: &Path) -> Result<(), String> {
+    #[cfg(windows)]
+    let mut command = {
+        let mut command = Command::new("cmd");
+        command.args(["/C", "start", ""]).arg(path);
+        command
+    };
+    #[cfg(target_os = "macos")]
+    let mut command = {
+        let mut command = Command::new("open");
+        command.arg(path);
+        command
+    };
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let mut command = {
+        let mut command = Command::new("xdg-open");
+        command.arg(path);
+        command
+    };
+    command
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("nie mozna uruchomic odtwarzacza: {}", e))
+}
+
+#[derive(Clone, Debug)]
+pub struct ClipEntry {
+    pub path: PathBuf,
+    pub title: String,
+    pub game: String,
+    pub seconds: f64,
+    pub bytes: u64,
+    pub created: String,
+    pub order: u64,
+}
+
+fn json_field(text: &str, key: &str) -> Option<String> {
+    let needle = format!("\"{}\"", key);
+    let start = text.find(&needle)? + needle.len();
+    let rest = &text[start..];
+    let colon = rest.find(':')? + 1;
+    let rest = rest[colon..].trim_start();
+    if let Some(stripped) = rest.strip_prefix('"') {
+        let mut out = String::new();
+        let mut chars = stripped.chars();
+        while let Some(ch) = chars.next() {
+            match ch {
+                '"' => break,
+                '\\' => {
+                    if let Some(next) = chars.next() {
+                        out.push(match next {
+                            'n' => '\n',
+                            't' => '\t',
+                            other => other,
+                        });
+                    }
+                }
+                other => out.push(other),
+            }
+        }
+        Some(out)
+    } else {
+        let end = rest.find(|c: char| c == ',' || c == '\n' || c == '}')?;
+        Some(rest[..end].trim().to_string())
+    }
+}
+
+/// All clips in the output directory, newest first.
+pub fn list_clips(cfg: &Config) -> Vec<ClipEntry> {
+    let mut entries: Vec<ClipEntry> = Vec::new();
+    let dir = match std::fs::read_dir(&cfg.output_dir) {
+        Ok(dir) => dir,
+        Err(_) => return entries,
+    };
+    for item in dir.flatten() {
+        let path = item.path();
+        if path.extension().and_then(|e| e.to_str()).map(|e| e.eq_ignore_ascii_case("mp4")) != Some(true)
+        {
+            continue;
+        }
+        let meta = match std::fs::metadata(&path) {
+            Ok(meta) => meta,
+            Err(_) => continue,
+        };
+        let bytes = meta.len();
+        let modified = meta
+            .modified()
+            .ok()
+            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let sidecar = std::fs::read_to_string(sidecar_path(&path)).unwrap_or_default();
+        let title = json_field(&sidecar, "title")
+            .filter(|t| !t.is_empty())
+            .unwrap_or_else(|| {
+                path.file_stem()
+                    .map(|s| s.to_string_lossy().to_string())
+                    .unwrap_or_default()
+            });
+        let game = json_field(&sidecar, "game").unwrap_or_default();
+        let seconds = json_field(&sidecar, "seconds")
+            .and_then(|v| v.parse::<f64>().ok())
+            .unwrap_or(0.0);
+        let created = json_field(&sidecar, "created_unix")
+            .and_then(|v| v.parse::<i64>().ok())
+            .map(|unix| fsutil::format_stamp(unix, cfg.tz_offset_minutes))
+            .unwrap_or_else(|| fsutil::format_stamp(modified as i64, cfg.tz_offset_minutes));
+        entries.push(ClipEntry {
+            path,
+            title,
+            game,
+            seconds,
+            bytes,
+            created,
+            order: modified,
+        });
+    }
+    entries.sort_by(|a, b| b.order.cmp(&a.order));
+    entries
+}
+
+pub fn last_clip(cfg: &Config) -> Option<PathBuf> {
+    list_clips(cfg).first().map(|entry| entry.path.clone())
+}
+
+pub fn parse_index(text: &str, count: usize) -> Option<usize> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("last") {
+        return if count > 0 { Some(0) } else { None };
+    }
+    let index = trimmed.parse::<usize>().ok()?;
+    if index == 0 || index > count {
+        None
+    } else {
+        Some(index - 1)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn json_field_reads_strings_and_numbers() {
+        let text = "{\n  \"title\": \"ace \\\"1v5\\\"\",\n  \"seconds\": 30.000,\n  \"bytes\": 123\n}";
+        assert_eq!(
+            json_field(text, "title").as_deref(),
+            Some("ace \"1v5\"")
+        );
+        assert_eq!(json_field(text, "seconds").as_deref(), Some("30.000"));
+        assert_eq!(json_field(text, "bytes").as_deref(), Some("123"));
+        assert_eq!(json_field(text, "missing"), None);
+    }
+
+    #[test]
+    fn substitutes_placeholders() {
+        let path = std::path::Path::new("clips/a.mp4");
+        let clip = SavedClip {
+            path,
+            title: "ace",
+            game: Some("CS2"),
+            seconds: 12.5,
+            bytes: 1024,
+            created_unix: 0,
+            pipeline: "x",
+        };
+        let out = substitute("cp {file} {title} {seconds} {game}", &clip, None);
+        assert_eq!(out, "cp clips/a.mp4 ace 12.50 CS2");
+    }
+
+    #[test]
+    fn parses_clip_index() {
+        assert_eq!(parse_index("", 3), Some(0));
+        assert_eq!(parse_index("last", 3), Some(0));
+        assert_eq!(parse_index("2", 3), Some(1));
+        assert_eq!(parse_index("9", 3), None);
+    }
+}

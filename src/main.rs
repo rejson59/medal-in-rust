@@ -4,16 +4,20 @@
 //! hotkey instantly muxes the last N seconds into a progressive MP4. No frame is
 //! ever decoded, copied through user space, or re-encoded to make a clip.
 
+mod audio;
+mod bench;
 mod cli;
 mod config;
 mod ffmpeg;
 mod fsutil;
+mod game;
 mod hotkey;
 mod ipc;
 mod mp4;
 mod ring;
 mod selftest;
 mod session;
+mod share;
 mod signals;
 mod stats;
 
@@ -32,16 +36,25 @@ POLECENIA:
   status         pokaz stan bufora, bitrate, liczbe klipow
   stop           zatrzymaj `medal run`
   restart        zrestartuj pipeline enkodera
-  doctor         diagnostyka: FFmpeg, enkodery GPU, filtry, konfiguracja
+  doctor         diagnostyka: FFmpeg, enkodery GPU, filtry, audio, konfiguracja
   selftest       test calego pipeline na syntetycznym zrodle (bez gry)
+  bench          pomiar narzutu: predkosc enkodera, bitrate, RAM bufora, czas zapisu
+  clips          lista zapisanych klipow
+  open [nr]      otworz klip (domyslnie ostatni) w systemowym odtwarzaczu
+  audio          lista urzadzen audio (petla systemowa + mikrofony)
   config         zapisz domyslny medal.toml
 
 OPCJE:
   -c, --config <plik>     plik konfiguracji (domyslnie ./medal.toml)
       --seconds <sek>     dlugosc klipu (domyslnie = okno bufora)
   -t, --title <tekst>     nazwa klipu
-  -e, --encoder <nazwa>   auto|nvenc|nvenc_hevc|amf|qsv|vaapi|videotoolbox|x264
-      --backend <nazwa>   auto|ddagrab|gdigrab|x11grab|kmsgrab
+  -e, --encoder <nazwa>   auto|nvenc|nvenc_hevc|nvenc_av1|amf|qsv|vaapi|x264|x265|svtav1
+      --codec <nazwa>     h264|hevc|av1 (kodek dla enkodera `auto`)
+      --ten-bit           kodowanie 10-bit (hevc/av1): mniej bitow, ta sama jakosc
+      --mic <nazwa>       auto|none|<nazwa urzadzenia>
+      --audio <nazwa>     auto|none|<nazwa petli systemowej>
+      --no-audio          nagrywaj bez dzwieku
+      --backend <nazwa>   auto|ddagrab|gdigrab|x11grab|kmsgrab|custom
       --fps <n>           liczba klatek na sekunde przechwytywania
       --buffer <sek>      okno bufora powtorki
       --quality <1-51>    stalosc jakosci (CQ/QP/CRF, mniej = lepiej)
@@ -54,7 +67,12 @@ OPCJE:
 PRZYKLADY:
   medal run --buffer 45 --fps 120
   medal run --quality 18 --encoder nvenc
+  medal run --codec av1 --ten-bit
+  medal run --audio auto --mic auto
   medal save --seconds 20 --title \"ace 1v5\"
+  medal bench
+  medal clips
+  medal open 1
   medal doctor
 ";
 
@@ -93,6 +111,10 @@ fn run(argv: &[String]) -> i32 {
         "stop" | "quit" => simple_command(&cfg, "STOP"),
         "restart" => simple_command(&cfg, "RESTART"),
         "doctor" | "check" | "diagnose" => doctor(&cfg),
+        "bench" | "benchmark" => bench::run(&cfg, args.seconds.unwrap_or(15.0)),
+        "clips" | "list" | "library" => clips_command(&cfg),
+        "open" | "show" | "play" => open_command(&cfg, &args),
+        "audio" | "audio-devices" | "devices" => audio_command(&cfg),
         "selftest" | "test" => selftest::run(&cfg),
         "config" | "init" => write_default_config(&cfg, args.config.as_deref()),
         "version" => {
@@ -136,6 +158,23 @@ fn apply_overrides(cfg: &mut Config, args: &cli::Args) {
     }
     if let Some(v) = args.encoder.clone() {
         cfg.encoder = v;
+    }
+    if let Some(v) = args.codec.clone() {
+        cfg.codec = v;
+    }
+    if args.ten_bit {
+        cfg.ten_bit = true;
+    }
+    if let Some(v) = args.audio.clone() {
+        cfg.audio_device = v;
+        cfg.audio_enabled = true;
+    }
+    if let Some(v) = args.mic.clone() {
+        cfg.mic_device = v;
+        cfg.audio_enabled = true;
+    }
+    if args.no_audio {
+        cfg.audio_enabled = false;
     }
     if let Some(v) = args.backend.clone() {
         cfg.capture_backend = v;
@@ -188,9 +227,13 @@ fn save_command(cfg: &Config, args: &cli::Args) -> i32 {
                 .get(3)
                 .and_then(|v| v.parse::<u64>().ok())
                 .unwrap_or(0);
+            let title = parts.get(4).copied().unwrap_or("");
             println!("zapisano: {}", path);
+            if !title.is_empty() {
+                println!("  tytul: {}", title);
+            }
             println!(
-                "  {:.1}s, {} , {} ms",
+                "  {:.1}s, {}, {} ms",
                 secs,
                 fsutil::human_bytes(bytes),
                 ms
@@ -226,6 +269,115 @@ fn simple_command(cfg: &Config, command: &str) -> i32 {
     }
 }
 
+fn clips_command(cfg: &Config) -> i32 {
+    let clips = share::list_clips(cfg);
+    if clips.is_empty() {
+        println!("brak klipow w {}", cfg.output_dir.display());
+        return 0;
+    }
+    println!("klipy w {} ({}):", cfg.output_dir.display(), clips.len());
+    for (index, clip) in clips.iter().enumerate() {
+        let duration = if clip.seconds > 0.0 {
+            format!("{:.1}s", clip.seconds)
+        } else {
+            String::from("  ?")
+        };
+        let game = if clip.game.is_empty() {
+            String::new()
+        } else {
+            format!("  [{}]", clip.game)
+        };
+        println!(
+            "  {:>2}. {}  {:>6}  {:>9}  {}{}",
+            index + 1,
+            clip.created,
+            duration,
+            fsutil::human_bytes(clip.bytes),
+            clip.title,
+            game
+        );
+    }
+    0
+}
+
+fn open_command(cfg: &Config, args: &cli::Args) -> i32 {
+    let clips = share::list_clips(cfg);
+    if clips.is_empty() {
+        eprintln!("medal: brak klipow w {}", cfg.output_dir.display());
+        return 1;
+    }
+    let request = args
+        .positional
+        .first()
+        .cloned()
+        .or_else(|| args.seconds.map(|value| format!("{}", value as usize)))
+        .unwrap_or_default();
+    let index = match share::parse_index(&request, clips.len()) {
+        Some(index) => index,
+        None => {
+            eprintln!(
+                "medal: nie ma klipu „{}” (1..{})",
+                if request.is_empty() { "?" } else { &request },
+                clips.len()
+            );
+            return 1;
+        }
+    };
+    let path = clips[index].path.clone();
+    println!("otwieram: {}", path.display());
+    match share::open_path(&path) {
+        Ok(()) => 0,
+        Err(e) => {
+            eprintln!("medal: {}", e);
+            1
+        }
+    }
+}
+
+fn audio_command(cfg: &Config) -> i32 {
+    let ff = match ffmpeg::Ffmpeg::detect(cfg) {
+        Ok(ff) => ff,
+        Err(e) => {
+            eprintln!("medal: {}", e);
+            return 2;
+        }
+    };
+    let devices = audio::devices(&ff);
+    let selection = audio::resolve(cfg, &ff);
+
+    println!("urzadzenia audio wykryte przez FFmpeg: {}", devices.len());
+    if devices.is_empty() {
+        println!("  (zadne — sprawdz sterowniki, PulseAudio/PipeWire, ew. ffmpeg -list_devices)");
+    }
+    for device in &devices {
+        let chosen = selection.system.as_deref() == Some(device.name.as_str())
+            || selection.mic.as_deref() == Some(device.name.as_str());
+        println!(
+            "  {} {:<9} {}",
+            if chosen { "*" } else { " " },
+            device.kind.label(),
+            device.display
+        );
+        if device.display != device.name {
+            println!("      nazwa dla ffmpeg: {}", device.name);
+        }
+    }
+    if cfg!(all(unix, not(target_os = "macos"))) {
+        println!();
+        println!("  FFmpeg rozumie tez @DEFAULT_MONITOR@ (petla systemowa) i @DEFAULT_SOURCE@ (mikrofon).");
+    }
+    println!();
+    println!(
+        "konfiguracja: audio.device = \"{}\", mic_device = \"{}\"",
+        cfg.audio_device, cfg.mic_device
+    );
+    println!("wybor: {}", selection.describe());
+    if selection.inputs() == 0 {
+        println!("  dzwiek jest wylaczony — ustaw audio.device = \"auto\" albo podaj nazwe z listy");
+    }
+    0
+}
+
 fn doctor(cfg: &Config) -> i32 {
     println!("medal {} — diagnostyka", env!("CARGO_PKG_VERSION"));
     println!(
@@ -238,6 +390,11 @@ fn doctor(cfg: &Config) -> i32 {
         "  bufor         : {:.0}s, szacowany RAM {}",
         cfg.buffer_seconds,
         fsutil::human_bytes(cfg.estimated_buffer_bytes())
+    );
+    println!(
+        "  kodek         : {} ({})",
+        ffmpeg::Codec::from_config(cfg).label(),
+        if cfg.ten_bit { "10-bit" } else { "8-bit" }
     );
 
     let ff = match ffmpeg::Ffmpeg::detect(cfg) {
@@ -254,12 +411,20 @@ fn doctor(cfg: &Config) -> i32 {
     for (codec, label) in [
         ("h264_nvenc", "NVENC H.264 (NVIDIA)"),
         ("hevc_nvenc", "NVENC HEVC (NVIDIA)"),
+        ("av1_nvenc", "NVENC AV1 (NVIDIA RTX 40+)"),
         ("h264_amf", "AMF H.264 (AMD)"),
         ("hevc_amf", "AMF HEVC (AMD)"),
+        ("av1_amf", "AMF AV1 (AMD RDNA3+)"),
         ("h264_qsv", "QuickSync H.264 (Intel)"),
+        ("hevc_qsv", "QuickSync HEVC (Intel)"),
+        ("av1_qsv", "QuickSync AV1 (Intel Arc)"),
         ("h264_vaapi", "VA-API H.264 (Linux)"),
+        ("hevc_vaapi", "VA-API HEVC (Linux)"),
+        ("av1_vaapi", "VA-API AV1 (Linux)"),
         ("h264_videotoolbox", "VideoToolbox (macOS)"),
         ("libx264", "x264 (CPU, awaryjnie)"),
+        ("libx265", "x265 (CPU)"),
+        ("libsvtav1", "SVT-AV1 (CPU)"),
     ] {
         println!(
             "    {:<20} {}  {}",
@@ -273,6 +438,7 @@ fn doctor(cfg: &Config) -> i32 {
     for (name, kind) in [
         ("ddagrab", "filter"),
         ("hwmap", "filter"),
+        ("scale_cuda", "filter"),
         ("x11grab", "demuxer"),
         ("kmsgrab", "demuxer"),
         ("avfoundation", "demuxer"),
@@ -284,26 +450,68 @@ fn doctor(cfg: &Config) -> i32 {
         } else {
             ff.has_demuxer(name)
         };
-        println!("    {:<20} {}  ({})", name, if ok { "[ok]" } else { "[--]" }, kind);
+        println!(
+            "    {:<20} {}  ({})",
+            name,
+            if ok { "[ok]" } else { "[--]" },
+            kind
+        );
     }
 
     match ffmpeg::resolve_encoder(cfg, &ff) {
-        Ok(kind) => println!("\n  wybrany enkoder: {} ({})", kind.codec(), kind.label()),
+        Ok(kind) => println!(
+            "\n  wybrany enkoder: {} ({})",
+            kind.codec(),
+            kind.label()
+        ),
         Err(e) => println!("\n  wybrany enkoder: BLAD — {}", e),
     }
     match ffmpeg::resolve_backend(cfg, &ff) {
         Ok(backend) => println!("  wybrane zrodlo : {}", backend.label()),
         Err(e) => println!("  wybrane zrodlo : BLAD — {}", e),
     }
-    if cfg.audio_enabled {
-        if cfg.audio_device.is_empty() {
-            println!("  audio          : wylaczone (brak urzadzenia w konfiguracji)");
-        } else {
-            println!("  audio          : {}", cfg.audio_device);
-        }
+
+    println!("\n  audio:");
+    if !cfg.audio_enabled {
+        println!("    wylaczone (audio.enabled = false)");
     } else {
-        println!("  audio          : wylaczone");
+        let devices = audio::devices(&ff);
+        let selection = audio::resolve(cfg, &ff);
+        println!("    urzadzen wykrytych: {}", devices.len());
+        for device in &devices {
+            println!("      {:<9} {}", device.kind.label(), device.display);
+        }
+        println!("    wybor: {}", selection.describe());
+        if selection.inputs() == 0 {
+            println!("    UWAGA: dzwiek bedzie pusty — uruchom `medal audio` po nazwy");
+        }
     }
+
+    let day = std::env::var("XDG_SESSION_TYPE").unwrap_or_default();
+    if day.eq_ignore_ascii_case("wayland") {
+        println!("\n  Wayland: x11grab dziala tylko przez XWayland.");
+        println!("    opcje: capture_backend = \"kmsgrab\" (DRM, wymaga uprawnien do /dev/dri)");
+        println!("    albo capture_backend = \"custom\" + capture.custom_args z wlasnym helperem.");
+    }
+
+    println!("\n  udostepnianie:");
+    if cfg.thumbnail {
+        println!("    miniatura JPEG: tak");
+    }
+    if cfg.share_webhook.trim().is_empty() {
+        println!("    webhook: brak (share.webhook)");
+    } else {
+        println!("    webhook: ustawiony");
+    }
+    if cfg.share_hook.trim().is_empty() {
+        println!("    hook: brak (share.hook)");
+    } else {
+        println!("    hook: {}", cfg.share_hook);
+    }
+    if cfg.game_detect {
+        println!("    nazwa klipu z okna gry: tak");
+    }
+
     println!("\n  jesli enkoder GPU jest [--], zainstaluj aktualne sterowniki");
     println!("  (NVIDIA/AMD/Intel) i FFmpeg 6.0+ z obsluga sprzetu.");
     0

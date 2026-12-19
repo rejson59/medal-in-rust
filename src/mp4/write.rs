@@ -226,13 +226,29 @@ fn write_matrix(w: &mut Bw) {
     }
 }
 
-fn build_ftyp() -> Vec<u8> {
+/// ISO-BMFF brand that matches the video codec we stored (`avc1`/`hvc1`/`av01`).
+fn codec_brand(clip: &Clip) -> &'static [u8; 4] {
+    let entry = match clip.tracks.iter().find(|t| t.info.is_video()) {
+        Some(track) => track.info.sample_entry_type(),
+        None => return b"avc1",
+    };
+    if entry == *b"hvc1" || entry == *b"hev1" {
+        b"hvc1"
+    } else if entry == *b"av01" {
+        b"av01"
+    } else {
+        b"avc1"
+    }
+}
+
+fn build_ftyp(clip: &Clip) -> Vec<u8> {
     let mut w = Bw::new();
+    let brand = codec_brand(clip);
     w.start(b"ftyp");
-    w.bytes(b"isom");
+    w.bytes(brand);
     w.bu32(0x200);
-    for brand in [b"isom", b"iso2", b"avc1", b"mp41"] {
-        w.bytes(brand);
+    for entry in [b"isom", b"iso2", brand, b"mp41"] {
+        w.bytes(entry);
     }
     w.end();
     w.buf
@@ -517,7 +533,7 @@ fn build_moov(clip: &Clip, chunk_base: u64, co64: bool) -> Vec<u8> {
 
 /// Writes the clip. Returns the number of bytes written.
 pub fn write_clip(clip: &Clip, path: &Path) -> io::Result<u64> {
-    let ftyp = build_ftyp();
+    let ftyp = build_ftyp(clip);
     let payload = clip.payload_bytes();
 
     // Chunk offsets are 32 bit unless the file could grow past ~4 GiB.

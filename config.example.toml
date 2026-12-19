@@ -10,13 +10,21 @@ height = 0
 monitor = 0
 capture_offset_x = 0
 capture_offset_y = 0
-capture_backend = "auto" # auto | ddagrab | gdigrab | x11grab | kmsgrab
+capture_backend = "auto" # auto | ddagrab | gdigrab | x11grab | kmsgrab | custom
 display = ":0.0"
+custom_args = ""         # tylko dla capture_backend = "custom":
+                         # np. "-f x11grab -i :0.0 -framerate 60"
+                         # albo "-f rawvideo -pix_fmt bgra -s 1920x1080 -r 60 -i /tmp/pipe"
+
 vaapi_device = "/dev/dri/renderD128"
 drm_device = "/dev/dri/card0"
 
 [encode]
-encoder = "auto"         # auto | nvenc | nvenc_hevc | amf | amf_hevc | qsv | vaapi | videotoolbox | x264 | x265
+encoder = "auto"         # auto | nvenc | nvenc_hevc | nvenc_av1 | amf | amf_hevc | amf_av1
+                         #       | qsv | qsv_hevc | qsv_av1 | vaapi | vaapi_hevc | vaapi_av1
+                         #       | videotoolbox | x264 | x265 | svtav1
+codec = "h264"           # h264 | hevc | av1 — czego ma szukać enkoder `auto`
+ten_bit = false          # 10-bit (tylko hevc/av1): ta sama jakość, ~10-20% mniej bitów
 quality = 21             # 1..51, mniej = lepszy obraz
 preset = "p4"            # GPU: p1..p7 | CPU: ultrafast..veryslow
 segment_seconds = 2
@@ -24,8 +32,19 @@ max_bitrate_kbps = 0
 
 [audio]
 enabled = true
-device = ""              # Windows: "Stereo Mix" / VB-Cable, Linux: "default"
-mic_device = ""
+device = "auto"          # auto = pętla systemowa (co gra gra) | none | nazwa urządzenia
+                         # Windows: "Stereo Mix", "virtual-audio-capturer", "CABLE Output"
+                         # Linux:   "alsa_output...monitor" albo @DEFAULT_MONITOR@
+mic_device = "none"      # auto = domyślny mikrofon | none | nazwa (miks przez amix)
+
+[share]
+thumbnail = true         # miniatura JPEG obok klipu
+open_after = false       # otwórz klip w odtwarzaczu po zapisie
+game_detect = true       # tytuł okna gry jako nazwa klipu
+hook = ""                # polecenie po zapisie; placeholdery:
+                         #   {file} {thumb} {title} {game} {seconds} {bytes}
+                         # przykład: "notify-send 'klip gotowy' {file}"
+webhook = ""             # URL webhooka Discorda (upload klipu + miniatury przez curl)
 
 [hotkey]
 key = "F8"

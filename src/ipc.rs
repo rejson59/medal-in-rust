@@ -76,18 +76,23 @@ fn handle(mut stream: TcpStream, cfg: &Config, shared: &Arc<Shared>, tx: &Sender
                 match perform_save(shared, seconds, &title) {
                     Ok(result) => {
                         println!(
-                            "[medal] KLIP ZAPISANY: {} ({:.1}s, {}) w {} ms",
+                            "[medal] KLIP ZAPISANY: {} \"{}\" ({:.1}s, {}) w {} ms",
                             result.path.display(),
+                            result.title,
                             result.seconds,
                             crate::fsutil::human_bytes(result.bytes),
                             result.elapsed_ms
                         );
+                        for line in &result.messages {
+                            println!("[medal] {}", line);
+                        }
                         format!(
-                            "OK {}|{:.3}|{}|{}",
+                            "OK {}|{:.3}|{}|{}|{}",
                             result.path.display(),
                             result.seconds,
                             result.bytes,
-                            result.elapsed_ms
+                            result.elapsed_ms,
+                            result.title.replace('|', "/")
                         )
                     }
                     Err(e) => format!("ERR {}", e),

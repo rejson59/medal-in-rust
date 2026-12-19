@@ -133,7 +133,45 @@ rozjechałoby synchronizację), dodajemy `elst` z pustą edycją o długości te
   pomijany, bufor czyści się przy nowym `moov`.
 * Nazwy plików nigdy nie nadpisują istniejących klipów.
 
-## 9. Weryfikacja
+## 9. Audio, kodeki i udostępnianie
+
+**Audio (od instalacji).** `src/audio.rs` odpytuje system tym, co już mamy — FFmpeg i `pactl`:
+
+| Platforma | Źródło listy | Rozpoznanie pętli systemowej |
+|---|---|---|
+| Windows | `ffmpeg -list_devices true -f dshow -i dummy` | nazwa zawiera `virtual-audio-capturer`, `stereo mix`, `cable output`, `voicemeeter`, `what u hear` |
+| Linux | `pactl list short sources` | nazwa kończy się `.monitor`, dodatkowo `@DEFAULT_MONITOR@` |
+| macOS | `ffmpeg -f avfoundation -list_devices true -i ""` | `BlackHole`, `Soundflower`, `Loopback`, `Aggregate` |
+
+`audio.device = "auto"` bierze pierwszą pętlę (Linux: zawsze `@DEFAULT_MONITOR@` jako fallback),
+`mic_device = "auto"` pierwszy mikrofon; oba trafiają do `-filter_complex` jako
+`[1:a][2:a]amix=inputs=2:duration=longest:normalize=0`. Gdy urządzenia nie ma, pipeline startuje
+bez audio zamiast umierać — a trzecia próba restartu (`session::fallback_plan`) dodatkowo wyłącza
+audio, bo to najczęstsza przyczyna „FFmpeg wyszedł od razu”.
+
+**Kodeki.** `encoder = "auto"` + `codec = h264|hevc|av1` wybiera enkoder z listy per platforma
+(`AUTO_H264` / `AUTO_HEVC` / `AUTO_AV1`), a gdy żądany kodek jest niedostępny, schodzi niżej,
+zamiast odmawiać nagrywania. 10-bit (`ten_bit`) idzie przez `p010le` (GPU) / `yuv420p10le` (CPU),
+a na ścieżce `ddagrab → hwmap → cuda` przez `scale_cuda=format=p010le`; jeśli `scale_cuda`
+nie ma, 10-bit jest wyłączany zamiast generować błąd w połowie strumienia.
+
+**MP4 dla HEVC/AV1 — dlaczego to prawie nic nie kosztowało.** `moov` z init-segmentu FFmpeg jest
+kopiowany do wyniku w całości, więc `stsd` (a z nim `avcC` / `hvcC` / `av1C`) jest **bajt w bajt**
+oryginalny — nie budujemy tych pudełek ręcznie i nie ruszamy `hvcC`. Zmienia się tylko major brand
+w `ftyp`: `codec_brand()` czyta FourCC pierwszej próbki (`stsd[20..24]`) i wystawia
+`avc1` / `hvc1` / `av01`. `selftest` sprawdza tę spójność (brand == próbka kodeka).
+
+**Udostępnianie (`src/share.rs`).** Po zapisie: sidecar JSON (`<klip>.json`: tytuł, gra, czas,
+bajty, pipeline, data), miniatura JPEG (`ffmpeg -ss … -frames:v 1`), opcjonalny hook
+(`{file} {thumb} {title} {game} {seconds} {bytes}`) i webhook Discorda. HTTPS bez crate'ów nie ma,
+więc upload idzie przez `curl`, jeśli jest w `PATH` — hook i webhook są best-effort: ich błąd
+nigdy nie psuje zapisanego klipu.
+
+**Nazwa klipu.** `src/game.rs` czyta tytuł okna fokusu (`GetForegroundWindow`+`GetWindowTextW` na
+Windows, `xdotool` na X11, `None` na macOS bez uprawnień Accessibility). Tytuł zastępuje „clip”
+tylko wtedy, gdy użytkownik nie podał nazwy.
+
+## 10. Weryfikacja
 
 Format został sprawdzony na prawdziwym strumieniu FFmpeg 9.0 (`testsrc2` + `libx264`,
 `-movflags +frag_keyframe+empty_moov+default_base_moof`), a nie tylko „z pamięci”:
@@ -150,7 +188,7 @@ Format został sprawdzony na prawdziwym strumieniu FFmpeg 9.0 (`testsrc2` + `lib
 W repo jest też `medal selftest`, który robi dokładnie to samo na maszynie użytkownika,
 bez potrzeby uruchamiania gry.
 
-## 10. Co można poprawić dalej
+## 11. Co można poprawić dalej
 
 * `kmsgrab` + VA-API bez `hwdownload` na Linuksie (pełne GPU→GPU),
 * własny muxer z `sidx`/`mfra`, żeby klipy były też indeksowalne strumieniowo,

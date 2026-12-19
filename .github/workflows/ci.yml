@@ -92,6 +92,22 @@ jobs:
           set -o pipefail
           ./target/release/medal selftest 2>&1 | tee -a build.log
 
+      - name: Selftest (HEVC -> próbka hvc1)
+        shell: bash
+        run: |
+          set -o pipefail
+          ./target/release/medal selftest --codec hevc 2>&1 | tee -a build.log
+
+      - name: Selftest (AV1 -> próbka av01)
+        shell: bash
+        run: |
+          set -o pipefail
+          ./target/release/medal selftest --codec av1 2>&1 | tee -a build.log
+
+      - name: Bench (5 s materiału)
+        shell: bash
+        run: ./target/release/medal bench --seconds 5 2>&1 | tee -a build.log || true
+
       - name: Diagnostyka
         shell: bash
         run: ./target/release/medal doctor 2>&1 | tee -a build.log || true
