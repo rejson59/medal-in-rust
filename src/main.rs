@@ -900,7 +900,7 @@ mod tests {
             "-i",
             "ddagrab=framerate=60:output_idx=0",
             "tytul z spacja",
-            "c:\\temp\\clip.mp4",
+            r"c:\temp\clip.mp4",
         ]
         .iter()
         .map(|value| value.to_string())
