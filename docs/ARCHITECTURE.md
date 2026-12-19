@@ -149,7 +149,11 @@ rozjechałoby synchronizację), dodajemy `elst` z pustą edycją o długości te
 bez audio zamiast umierać — a trzecia próba restartu (`session::fallback_plan`) dodatkowo wyłącza
 audio, bo to najczęstsza przyczyna „FFmpeg wyszedł od razu”.
 
-**Kodeki.** `encoder = "auto"` + `codec = h264|hevc|av1` wybiera enkoder z listy per platforma
+**Kodeki.** `encoder = "auto"` + `codec = h264|hevc|av1` wybiera enkoder z listy per platforma,
+ale **nie wierzy samej liście**: `Ffmpeg::encoder_works` koduje jedną klatkę 320x240 i sprawdza
+kod wyjścia (wynik cache'owany na proces). Bez tego Ubuntu z ffmpeg 8 reklamuje `h264_nvenc`,
+`hevc_vaapi` i spokrewnione bez GPU, a pipeline umiera dopiero przy starcie — tak właśnie
+`bench`/`setup` wybrały NVENC na maszynie bez karty. Teraz
 (`AUTO_H264` / `AUTO_HEVC` / `AUTO_AV1`), a gdy żądany kodek jest niedostępny, schodzi niżej,
 zamiast odmawiać nagrywania. 10-bit (`ten_bit`) idzie przez `p010le` (GPU) / `yuv420p10le` (CPU),
 a na ścieżce `ddagrab → hwmap → cuda` przez `scale_cuda=format=p010le`; jeśli `scale_cuda`

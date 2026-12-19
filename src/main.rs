@@ -553,7 +553,7 @@ fn doctor(cfg: &Config) -> i32 {
     println!("  ffmpeg        : {}", ff.version);
     println!("  enkodery      : {} dostepnych", ff.encoder_count());
 
-    println!("\n  enkodery wideo:");
+    println!("\n  enkodery wideo (wg listy FFmpeg; wybor ponizej jest testowany realnie):");
     for (codec, label) in [
         ("h264_nvenc", "NVENC H.264 (NVIDIA)"),
         ("hevc_nvenc", "NVENC HEVC (NVIDIA)"),
@@ -606,7 +606,7 @@ fn doctor(cfg: &Config) -> i32 {
 
     match ffmpeg::resolve_encoder(cfg, &ff) {
         Ok(kind) => println!(
-            "\n  wybrany enkoder: {} ({})",
+            "\n  wybrany enkoder: {} ({}) — test 1 klatki: OK",
             kind.codec(),
             kind.label()
         ),

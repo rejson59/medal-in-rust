@@ -411,6 +411,7 @@ mod tests {
             path: std::path::PathBuf::from("ffmpeg"),
             version: String::from("ffmpeg test"),
             encoders: Vec::new(),
+            verified: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
         }
     }
 }

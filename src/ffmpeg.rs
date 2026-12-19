@@ -277,6 +277,8 @@ pub struct Ffmpeg {
     pub path: PathBuf,
     pub version: String,
     pub encoders: Vec<String>,
+    /// `encoder -> can it really start here?` (probing costs one tiny ffmpeg run).
+    verified: std::sync::Arc<std::sync::Mutex<Vec<(String, bool)>>>,
 }
 
 impl Ffmpeg {
@@ -310,7 +312,70 @@ impl Ffmpeg {
             path,
             version,
             encoders,
+            verified: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
         })
+    }
+
+    /// Some FFmpeg builds advertise NVENC/AMF/QSV/VA-API on machines that have
+    /// no GPU, no driver or no render node; the encoder then fails at init. We
+    /// encode one 320x240 frame to find out for real (cached per process).
+    pub fn encoder_works(&self, kind: EncoderKind, cfg: &Config) -> bool {
+        let name = kind.codec().to_string();
+        if let Ok(cache) = self.verified.lock() {
+            if let Some((_, ok)) = cache.iter().find(|(key, _)| key == &name) {
+                return *ok;
+            }
+        }
+        let works = self.probe_encoder(kind, cfg);
+        if let Ok(mut cache) = self.verified.lock() {
+            cache.push((name, works));
+        }
+        works
+    }
+
+    fn probe_encoder(&self, kind: EncoderKind, cfg: &Config) -> bool {
+        if !self.has_encoder(kind.codec()) {
+            return false;
+        }
+        let mut args: Vec<String> = vec![
+            String::from("-hide_banner"),
+            String::from("-v"),
+            String::from("error"),
+            String::from("-nostdin"),
+        ];
+        if kind.needs_hwupload() {
+            args.push(String::from("-vaapi_device"));
+            args.push(cfg.vaapi_device.clone());
+        }
+        args.extend(
+            [
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=size=320x240:rate=30",
+                "-frames:v",
+                "1",
+            ]
+            .iter()
+            .map(|value| value.to_string()),
+        );
+        if kind.needs_hwupload() {
+            args.push(String::from("-vf"));
+            args.push(String::from("format=nv12,hwupload"));
+        }
+        args.push(String::from("-c:v"));
+        args.push(String::from(kind.codec()));
+        args.extend(
+            ["-f", "null", "-"]
+                .iter()
+                .map(|value| value.to_string()),
+        );
+        Command::new(&self.path)
+            .args(&args)
+            .stdin(std::process::Stdio::null())
+            .output()
+            .map(|output| output.status.success())
+            .unwrap_or(false)
     }
 
     pub fn has_encoder(&self, name: &str) -> bool {
@@ -664,11 +729,18 @@ pub fn resolve_encoder(cfg: &Config, ff: &Ffmpeg) -> Result<EncoderKind, String>
                 kind.codec()
             ));
         }
+        if !ff.encoder_works(kind, cfg) {
+            return Err(format!(
+                "enkoder `{}` jest w tym FFmpeg, ale nie startuje na tej maszynie \
+                 (brak sterownika, GPU albo /dev/dri). Uzyj `auto` albo `x264`.",
+                kind.codec()
+            ));
+        }
         return Ok(kind);
     }
     let codec = Codec::from_config(cfg);
     for (name, kind) in auto_candidates(codec) {
-        if ff.has_encoder(name) {
+        if ff.has_encoder(name) && ff.encoder_works(*kind, cfg) {
             return Ok(*kind);
         }
     }
@@ -676,7 +748,7 @@ pub fn resolve_encoder(cfg: &Config, ff: &Ffmpeg) -> Result<EncoderKind, String>
     // refusing to record.
     for codec in [Codec::H264, Codec::Hevc, Codec::Av1] {
         for (name, kind) in auto_candidates(codec) {
-            if ff.has_encoder(name) {
+            if ff.has_encoder(name) && ff.encoder_works(*kind, cfg) {
                 return Ok(*kind);
             }
         }
@@ -1039,21 +1111,17 @@ pub fn build_plan(
     a.pair("-f", "mp4");
     a.a("pipe:1");
 
+    let resolution = if cfg.width > 0 && cfg.height > 0 {
+        format!("{}x{}", cfg.width, cfg.height)
+    } else {
+        String::from("native")
+    };
     let summary = format!(
-        "{} -> {}{} | {}x{}@{} | CQ {} | GOP {} kl. | audio: {}",
+        "{} -> {}{} | {}@{} | CQ {} | GOP {} kl. | audio: {}",
         backend.label(),
         encoder.label(),
         if deep { " 10-bit" } else { "" },
-        if cfg.width > 0 {
-            cfg.width.to_string()
-        } else {
-            String::from("native")
-        },
-        if cfg.height > 0 {
-            cfg.height.to_string()
-        } else {
-            String::from("-")
-        },
+        resolution,
         cfg.fps,
         cfg.quality,
         gop,

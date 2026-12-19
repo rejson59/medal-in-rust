@@ -207,7 +207,8 @@ przy Twoich ustawieniach i ile trwa zapis klipu.
   (Discord, `scp`, S3 przez `aws s3 cp`, cokolwiek jako polecenie), ale nie ma własnego hostingu.
 * Brak nagrywania całego meczu „od startu” i brak trybu „clip z 4K120” na sprzęcie, który tego nie koduje.
 * Enkodery sprzętowe wymagają aktualnych sterowników; gdy ich nie ma, program zejdzie na x264
-  (koszt CPU), co widać w `medal doctor`.
+  (koszt CPU), co widać w `medal doctor`. Wybór enkodera jest **testowany realnie**
+  (jedna klatka 320x240), bo FFmpeg potrafi reklamować NVENC/VA-API na maszynie bez GPU.
 * Wayland (GNOME/KDE) nie ma jeszcze natywnego backendu portalowego — działa `kmsgrab`
   albo `capture_backend = "custom"` z zewnętrznym helperem.
 * Audio systemowe na Windows wymaga pętli zwrotnej (Stereo Mix / VB-Cable / `virtual-audio-capturer`) —
