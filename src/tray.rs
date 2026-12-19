@@ -698,9 +698,10 @@ mod imp {
             set_text(&mut buf, "medal");
             assert_eq!(buf[..6], [109, 101, 100, 97, 108, 0]);
             assert_eq!(buf[7], 0);
+            // 8 komorek = 7 znakow + NUL; "bardzo " -> ostatni zapisany to spacja.
             set_text(&mut buf, "bardzo dlugi tekst");
             assert_eq!(buf[7], 0);
-            assert_eq!(buf[6], 0);
+            assert_eq!(buf[6], u16::from(b' '));
         }
 
         #[test]
