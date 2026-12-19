@@ -1,0 +1,141 @@
+# Architektura
+
+## 1. Cel
+
+Zapisać klip z ostatnich N sekund, **nie wpływając** na rozgrywkę:
+
+* brak dekodowania obrazu, brak skalowania na CPU, brak kopii klatek przez RAM,
+* brak ponownego kodowania przy zapisie klipu,
+* pamięć proporcjonalna do **bitrate × czas**, nie do liczby pikseli,
+* opóźnienie od wciśnięcia klawisza do pliku na dysku rzędu kilkudziesięciu milisekund.
+
+Kluczowa decyzja: bufor powtórki przechowuje **już zakodowane pakiety**, a nie klatki.
+Dzięki temu bufor 30 s 1080p60 zajmuje ~60-100 MB i nie rośnie z rozdzielczością w sposób
+kwadratowy.
+
+## 2. Podział na procesy i wątki
+
+```
+proces medal
+├── main            pętla sterująca (200 ms tick): komendy, restart, shutdown
+├── medal-reader    czyta stdout FFmpeg, parsuje moof/mdat, wkłada do pierścienia
+├── medal-stderr    loguje ostrzeżenia FFmpeg (ostatnie 60 linii trzyma w pamięci)
+├── medal-ipc       TCP 127.0.0.1:42173 -> SAVE / STATUS / STOP / RESTART
+└── medal-hotkey    polling klawisza (Windows) lub evdev (Linux)
+
+proces potomny: ffmpeg   (przechwytywanie + kodowanie + fragmentacja MP4)
+```
+
+FFmpeg wykonuje całą pracę „ciężką”, ale **nigdy nie dotykamy jego wątku gry**: to osobny proces,
+a my czytamy tylko strumień skompresowanych bajtów. Wątek gry (a właściwie kompozytor systemu)
+nie ma pojęcia, że nagrywamy — poza kilkoma procentami GPU na enkoderze.
+
+Gdy proces `medal` zginie, FFmpeg dostaje `EPIPE` na `stdout` i kończy się sam. Nie zostają
+osierocone procesy nagrywające.
+
+## 3. Pipeline FFmpeg
+
+Windows (domyślnie):
+
+```
+-f lavfi -i ddagrab=framerate=60:output_idx=0:draw_mouse=1
+-filter_complex "[0:v]hwmap=derive_device=cuda[vout]" -map [vout]
+-c:v h264_nvenc -preset p4 -tune ll -rc vbr -cq 21 -b:v 0 -zerolatency 1 -rc-lookahead 0
+-g 120 -bf 0 -forced-idr 1
+-movflags +frag_keyframe+empty_moov+default_base_moof -flush_packets 1
+-f mp4 pipe:1
+```
+
+* `ddagrab` to Direct3D11 Desktop Duplication — klatka zostaje w teksturze GPU.
+* `hwmap=derive_device=cuda` mapuje ją bez kopii do NVENC.
+* `-bf 0` + `-forced-idr` + `-g fps*2` dają IDR co 2 s, więc każdy fragment MP4 zaczyna się od
+  klatki kluczowej, a cięcie jest dokładne i natychmiastowe.
+* `empty_moov + frag_keyframe + default_base_moof` → FFmpeg może pisać do potoku (niemożliwe dla
+  zwykłego MP4) i wysyła `moof`+`mdat` co ~2 s; `default_base_moof` sprawia, że offsety w `trun`
+  są liczone względem początku `moof`, co pozwala trzymać fragment w jednym buforze.
+
+Na Linuksie źródłem jest `x11grab` (XShm) lub `kmsgrab` (DRM, zostaje na GPU), a enkoderem
+NVENC/VA-API. W razie braku sprzętu program schodzi na `libx264 -preset veryfast -tune zerolatency`.
+
+## 4. Parser fragmentów (`src/mp4/parse.rs`)
+
+Czytamy strumień box po boxie (`BoxStream`), z twardym limitem rozmiaru boxa (512 MiB) i bez
+paniców na uszkodzonych danych. Dla `moof`:
+
+1. `mfhd` → numer sekwencji,
+2. dla każdego `traf`: `tfhd` (domyślne rozmiary/czasy/flagi, ewentualny `base_data_offset`),
+   `tfdt` (bazowy czas dekodowania), `trun` (offsety, rozmiary, flagi, composition offsets),
+3. offsety z `trun` są **indeksami w naszym buforze**, bo trzymamy `moof` i `mdat` sklejone,
+4. `sample_is_non_sync_sample` (bit 16 flag) wyznacza klatki kluczowe.
+
+`tfdt` jest źródłem absolutnego czasu; gdy go brak, używamy kursora czasu per tor.
+
+Wynik: `Fragment { buf: Arc<Vec<u8>>, samples: Vec<SampleView>, start, end, key }`.
+Payload **nie jest kopiowany** — `SampleView.off` wskazuje miejsce w `Arc`-owanym buforze.
+
+## 5. Pierścień (`src/ring.rs`)
+
+```rust
+VecDeque<Arc<Fragment>>   // limit: window_secs oraz max_bytes
+```
+
+* `push` dokłada fragment i przycina z przodu, gdy przekroczone jest okno czasowe albo budżet bajtów,
+* `snapshot(sekundy)` klonuje **tylko `Arc`-y** i przesuwa początek do pierwszej klatki kluczowej,
+* zamek mutex jest trzymany przez mikrosekundy, więc wątek czytający nigdy nie czeka na dysk.
+
+Zapis klipu: zrzut wskaźników → złożenie struktury `Clip` → zapis pliku. Wszystko poza zamkiem.
+
+## 6. Muxer (`src/mp4/write.rs`)
+
+Klip jest **progresywnym** MP4 (czyli „faststart”: `ftyp`, `moov`, `mdat`), więc od razu nadaje się
+do wrzucenia na Discorda/YouTube i do przewijania.
+
+Budujemy pełne tablice próbek własnym kodem:
+
+| box | zawartość |
+|---|---|
+| `ftyp` | `isom` + `iso2/avc1/mp41` |
+| `moov/mvhd` | timescale 1000, czas trwania = max z torów |
+| `trak/tkhd` | id, czas trwania w timescale filmu, wymiary 16.16 |
+| `trak/edts/elst` | pusta edycja, gdy audio zaczyna się później niż wideo |
+| `mdia/mdhd` | timescale toru, czas trwania w tickach |
+| `mdia/hdlr` | `vide` / `soun` |
+| `minf/vmhd|smhd`, `dinf/dref/url` | standard |
+| `stbl/stsd` | **kopiowane 1:1** z `moov` enkodera (avcC/hevcC/esds zostają nietknięte) |
+| `stbl/stts`, `ctts`, `stss`, `stsz` | z czasów/rozmiarów/flags próbek |
+| `stbl/stsc` | jedna próbka = jeden chunk (najprostszy poprawny wariant) |
+| `stbl/stco` lub `co64` | offsety w `mdat` |
+
+Dwie fazy: najpierw liczymy `moov` z offsetami 0, dzięki czemu znamy jego długość, potem budujemy
+go ponownie z prawdziwą bazą `mdat`. Rozmiar `moov` nie zależy od wartości offsetów, więc wynik jest
+deterministyczny. Powyżej ~4 GiB automatycznie włączamy `co64`.
+
+**Wyrównanie A/V**: punktem zerowym jest pierwsza próbka wideo (klatka kluczowa). Audio może
+zaczynać się kilka-kilkanaście milisekund później — zamiast przesuwać jego znaczniki (co
+rozjechałoby synchronizację), dodajemy `elst` z pustą edycją o długości tego opóźnienia.
+
+## 7. Sterowanie i hotkey
+
+* TCP na `127.0.0.1` (nie `0.0.0.0`), opcjonalny token; polecenia jednolinijkowe.
+* Windows: `GetAsyncKeyState` w pętli 100 Hz — jedno wywołanie FFI, bez okna i bez przechwytywania
+  klawisza grze (w przeciwieństwie do `RegisterHotKey`).
+* Linux: czytanie `struct input_event` z `/dev/input/eventN` (bez crate'a, offsety liczone pod
+  32/64 bit), z łagodnym komunikatem, gdy brak uprawnień.
+* `SIGINT`/`SIGTERM` (Unix): handler tylko ustawia `AtomicBool` (async-signal-safe), pętla główna
+  robi porządne `kill()` + `wait()` na FFmpeg.
+
+## 8. Odporność na awarie
+
+* Jeśli FFmpeg padnie (brak sterownika NVENC, brak dostępu do `:0`, zły monitor), pętla główna
+  wypisuje ostatnie linie `stderr` i **eskaluje** do bezpieczniejszego wariantu:
+  `x264` → `x264` + capture CPU (`gdigrab`/`x11grab`) → poddanie się z kodem błędu.
+* Każdy błąd parsera jest raportowany i nie zabija procesu — pojedynczy uszkodzony fragment jest
+  pomijany, bufor czyści się przy nowym `moov`.
+* Nazwy plików nigdy nie nadpisują istniejących klipów.
+
+## 9. Co można poprawić dalej
+
+* `kmsgrab` + VA-API bez `hwdownload` na Linuksie (pełne GPU→GPU),
+* własny muxer z `sidx`/`mfra`, żeby klipy były też indeksowalne strumieniowo,
+* zapis dwóch ścieżek audio (gra/mikrofon) do późniejszego miksowania,
+* backend Wayland (xdg-desktop-portal → PipeWire → VA-API).

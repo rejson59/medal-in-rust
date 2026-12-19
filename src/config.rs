@@ -1,0 +1,401 @@
+//! Configuration: a tiny TOML-subset reader so the binary stays dependency free.
+//! Supported syntax: `[section]`, `key = value`, `#` comments, strings in quotes,
+//! integers, floats and booleans.
+
+use std::fmt::Write as _;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+#[derive(Clone, Debug)]
+pub struct Config {
+    // --- capture -----------------------------------------------------------
+    /// Where clips are written.
+    pub output_dir: PathBuf,
+    /// Replay buffer depth in seconds (memory = bitrate * seconds).
+    pub buffer_seconds: f64,
+    pub fps: u32,
+    /// Downscale on the fly (`0` = native resolution, zero scaling cost).
+    pub width: u32,
+    pub height: u32,
+    /// Monitor index for Windows (`ddagrab output_idx`) / X11 screen offset.
+    pub monitor: u32,
+    pub capture_offset_x: i32,
+    pub capture_offset_y: i32,
+    /// `auto` | `ddagrab` | `gdigrab` | `x11grab` | `kmsgrab` | `avfoundation`
+    pub capture_backend: String,
+    /// X11 display, e.g. `:0.0`.
+    pub display: String,
+    /// VA-API render node (Linux, hardware encoding).
+    pub vaapi_device: String,
+    /// DRM card used by the `kmsgrab` backend.
+    pub drm_device: String,
+
+    // --- encoding ----------------------------------------------------------
+    /// `auto` | `nvenc` | `nvenc_hevc` | `amf` | `amf_hevc` | `qsv` | `vaapi` | `videotoolbox` | `x264` | `x265`
+    pub encoder: String,
+    /// Constant-quality value (CQ/QP/CRF). Lower = better quality, bigger files.
+    pub quality: u32,
+    /// Optional cap in kbit/s (0 = uncapped CQ mode).
+    pub max_bitrate_kbps: u32,
+    /// Encoder preset name (GPU encoders: `p1`..`p7`, CPU: `ultrafast`..`veryslow`).
+    pub preset: String,
+    /// GOP / fragment length. Every clip starts on a keyframe boundary.
+    pub segment_seconds: u32,
+
+    // --- audio -------------------------------------------------------------
+    pub audio_enabled: bool,
+    /// Windows: dshow device name. Linux: pulse source name.
+    pub audio_device: String,
+    /// Optional second input mixed into the clip (microphone).
+    pub mic_device: String,
+
+    // --- interaction -------------------------------------------------------
+    /// `F8`-`F12`, `F1`..`F12` supported out of the box.
+    pub hotkey: String,
+    /// Linux evdev key code used when the hotkey daemon is available.
+    pub hotkey_linux_code: u16,
+    /// Linux input device for the hotkey listener (needs `input` group).
+    pub hotkey_device: String,
+    /// Loopback TCP port for `medal save` / `medal status` / `medal stop`.
+    pub control_port: u16,
+    /// Shared secret for the control socket (empty = local trust only).
+    pub control_token: String,
+
+    // --- misc --------------------------------------------------------------
+    pub ffmpeg_path: String,
+    /// Hard memory cap for the packet ring, in MiB.
+    pub max_buffer_mb: u64,
+    pub title_prefix: String,
+    pub tz_offset_minutes: i32,
+    /// Automatically restart FFmpeg if the capture pipeline dies.
+    pub auto_restart: bool,
+}
+
+impl Default for Config {
+    fn default() -> Config {
+        Config {
+            output_dir: PathBuf::from("clips"),
+            buffer_seconds: 30.0,
+            fps: 60,
+            width: 0,
+            height: 0,
+            monitor: 0,
+            capture_offset_x: 0,
+            capture_offset_y: 0,
+            capture_backend: String::from("auto"),
+            display: String::from(":0.0"),
+            vaapi_device: String::from("/dev/dri/renderD128"),
+            drm_device: String::from("/dev/dri/card0"),
+            encoder: String::from("auto"),
+            quality: 21,
+            max_bitrate_kbps: 0,
+            preset: String::from("p4"),
+            segment_seconds: 2,
+            audio_enabled: true,
+            audio_device: String::new(),
+            mic_device: String::new(),
+            hotkey: String::from("F8"),
+            hotkey_linux_code: 66,
+            hotkey_device: String::from("/dev/input/event0"),
+            control_port: 42_173,
+            control_token: String::new(),
+            ffmpeg_path: String::from("ffmpeg"),
+            max_buffer_mb: 512,
+            title_prefix: String::from(""),
+            tz_offset_minutes: 0,
+            auto_restart: true,
+        }
+    }
+}
+
+fn strip_inline_comment(line: &str) -> &str {
+    let mut in_string = false;
+    for (i, ch) in line.char_indices() {
+        if ch == '"' {
+            in_string = !in_string;
+        } else if ch == '#' && !in_string {
+            return &line[..i];
+        }
+    }
+    line
+}
+
+fn unquote(value: &str) -> String {
+    let v = value.trim();
+    if v.len() >= 2 && v.starts_with('"') && v.ends_with('"') {
+        v[1..v.len() - 1].to_string()
+    } else {
+        v.to_string()
+    }
+}
+
+fn parse_bool(value: &str) -> Option<bool> {
+    match unquote(value).to_ascii_lowercase().as_str() {
+        "true" | "yes" | "on" | "1" => Some(true),
+        "false" | "no" | "off" | "0" => Some(false),
+        _ => None,
+    }
+}
+
+fn parse_u64(value: &str) -> Option<u64> {
+    unquote(value).trim().parse::<u64>().ok()
+}
+
+fn parse_i32(value: &str) -> Option<i32> {
+    unquote(value).trim().parse::<i32>().ok()
+}
+
+fn parse_f64(value: &str) -> Option<f64> {
+    unquote(value).trim().replace(',', ".").parse::<f64>().ok()
+}
+
+impl Config {
+    pub fn load(path: &Path) -> Result<Config, String> {
+        let text = fs::read_to_string(path)
+            .map_err(|e| format!("nie mozna odczytac {}: {}", path.display(), e))?;
+        Config::from_str_with(&text, Config::default())
+    }
+
+    pub fn from_str_with(text: &str, mut cfg: Config) -> Result<Config, String> {
+        let mut section = String::new();
+        for (lineno, raw) in text.lines().enumerate() {
+            let line = strip_inline_comment(raw).trim();
+            if line.is_empty() {
+                continue;
+            }
+            if line.starts_with('[') {
+                if !line.ends_with(']') {
+                    return Err(format!("linia {}: niezamkniety naglowek sekcji", lineno + 1));
+                }
+                section = line[1..line.len() - 1].trim().to_ascii_lowercase();
+                continue;
+            }
+            let eq = match line.find('=') {
+                Some(p) => p,
+                None => return Err(format!("linia {}: oczekiwano `klucz = wartosc`", lineno + 1)),
+            };
+            let key = line[..eq].trim().to_ascii_lowercase();
+            let value = line[eq + 1..].trim();
+            let full = if section.is_empty() {
+                key.clone()
+            } else {
+                format!("{}.{}", section, key)
+            };
+            cfg.apply(&full, value)
+                .map_err(|e| format!("linia {}: {}", lineno + 1, e))?;
+        }
+        cfg.validate()?;
+        Ok(cfg)
+    }
+
+    fn apply(&mut self, key: &str, value: &str) -> Result<(), String> {
+        // Section-qualified keys win: they disambiguate `device`/`enabled`/`key`.
+        match key {
+            "audio.enabled" => {
+                self.audio_enabled = parse_bool(value).ok_or("oczekiwano true/false")?;
+                return Ok(());
+            }
+            "audio.device" => {
+                self.audio_device = unquote(value);
+                return Ok(());
+            }
+            "hotkey.enabled" => {
+                return Ok(());
+            }
+            "hotkey.key" => {
+                self.hotkey = unquote(value).to_ascii_uppercase();
+                return Ok(());
+            }
+            "hotkey.linux_code" => {
+                self.hotkey_linux_code = parse_u64(value).ok_or("oczekiwano liczby")? as u16;
+                return Ok(());
+            }
+            "hotkey.device" => {
+                self.hotkey_device = unquote(value);
+                return Ok(());
+            }
+            "control.port" => {
+                self.control_port = parse_u64(value).ok_or("oczekiwano liczby")? as u16;
+                return Ok(());
+            }
+            "control.token" => {
+                self.control_token = unquote(value);
+                return Ok(());
+            }
+            _ => {}
+        }
+        // Accept both `buffer_seconds` and `capture.buffer_seconds`.
+        let leaf = key.rsplit('.').next().unwrap_or(key);
+        match leaf {
+            "output_dir" => self.output_dir = PathBuf::from(unquote(value)),
+            "buffer_seconds" => {
+                self.buffer_seconds = parse_f64(value).ok_or("oczekiwano liczby")?
+            }
+            "fps" => self.fps = parse_u64(value).ok_or("oczekiwano liczby")? as u32,
+            "width" => self.width = parse_u64(value).ok_or("oczekiwano liczby")? as u32,
+            "height" => self.height = parse_u64(value).ok_or("oczekiwano liczby")? as u32,
+            "monitor" => self.monitor = parse_u64(value).ok_or("oczekiwano liczby")? as u32,
+            "capture_offset_x" => {
+                self.capture_offset_x = parse_i32(value).ok_or("oczekiwano liczby")?
+            }
+            "capture_offset_y" => {
+                self.capture_offset_y = parse_i32(value).ok_or("oczekiwano liczby")?
+            }
+            "capture_backend" => self.capture_backend = unquote(value).to_ascii_lowercase(),
+            "display" => self.display = unquote(value),
+            "vaapi_device" => self.vaapi_device = unquote(value),
+            "drm_device" => self.drm_device = unquote(value),
+            "encoder" => self.encoder = unquote(value).to_ascii_lowercase(),
+            "quality" => self.quality = parse_u64(value).ok_or("oczekiwano liczby")? as u32,
+            "max_bitrate_kbps" | "bitrate_kbps" => {
+                self.max_bitrate_kbps = parse_u64(value).ok_or("oczekiwano liczby")? as u32
+            }
+            "preset" => self.preset = unquote(value),
+            "segment_seconds" => {
+                self.segment_seconds = parse_u64(value).ok_or("oczekiwano liczby")? as u32
+            }
+            "audio_enabled" | "audio" => {
+                self.audio_enabled = parse_bool(value).ok_or("oczekiwano true/false")?
+            }
+            "audio_device" => self.audio_device = unquote(value),
+            "mic_device" => self.mic_device = unquote(value),
+            "hotkey" => self.hotkey = unquote(value).to_ascii_uppercase(),
+            "hotkey_linux_code" => {
+                self.hotkey_linux_code = parse_u64(value).ok_or("oczekiwano liczby")? as u16
+            }
+            "hotkey_device" => self.hotkey_device = unquote(value),
+            "control_port" | "port" => {
+                self.control_port = parse_u64(value).ok_or("oczekiwano liczby")? as u16
+            }
+            "control_token" | "token" => self.control_token = unquote(value),
+            "ffmpeg_path" | "ffmpeg" => self.ffmpeg_path = unquote(value),
+            "max_buffer_mb" => {
+                self.max_buffer_mb = parse_u64(value).ok_or("oczekiwano liczby")?
+            }
+            "title_prefix" => self.title_prefix = unquote(value),
+            "tz_offset_minutes" => {
+                self.tz_offset_minutes = parse_i32(value).ok_or("oczekiwano liczby")?
+            }
+            "auto_restart" => {
+                self.auto_restart = parse_bool(value).ok_or("oczekiwano true/false")?
+            }
+            other => return Err(format!("nieznany klucz `{}`", other)),
+        }
+        Ok(())
+    }
+
+    pub fn validate(&mut self) -> Result<(), String> {
+        if self.buffer_seconds < 1.0 {
+            self.buffer_seconds = 1.0;
+        }
+        if self.buffer_seconds > 600.0 {
+            return Err(String::from("buffer_seconds > 600 nie ma sensu (limit 600s)"));
+        }
+        if self.fps == 0 || self.fps > 480 {
+            return Err(String::from("fps musi byc w zakresie 1..=480"));
+        }
+        if self.segment_seconds == 0 || self.segment_seconds > 10 {
+            return Err(String::from("segment_seconds musi byc w zakresie 1..=10"));
+        }
+        if self.quality < 1 || self.quality > 51 {
+            return Err(String::from("quality musi byc w zakresie 1..=51"));
+        }
+        if self.control_port == 0 {
+            self.control_port = 42_173;
+        }
+        if self.max_buffer_mb < 32 {
+            self.max_buffer_mb = 32;
+        }
+        if self.width == 0 || self.height == 0 {
+            self.width = 0;
+            self.height = 0;
+        }
+        Ok(())
+    }
+
+    /// Rough RAM estimate for the packet ring (compressed bytes only).
+    pub fn estimated_buffer_bytes(&self) -> u64 {
+        // Assume ~0.20 bit per pixel per frame for CQ21-ish quality.
+        let width: u64 = if self.width > 0 { self.width as u64 } else { 1920 };
+        let height: u64 = if self.height > 0 { self.height as u64 } else { 1080 };
+        let bits_per_frame = width * height * 2 / 10;
+        let bytes = bits_per_frame / 8 * self.fps as u64 * self.buffer_seconds as u64;
+        bytes.min(self.max_buffer_mb * 1024 * 1024)
+    }
+
+    pub fn to_toml(&self) -> String {
+        let mut s = String::new();
+        s.push_str("# medal — konfiguracja\n\n[capture]\n");
+        let _ = writeln!(s, "output_dir = \"{}\"", self.output_dir.display());
+        let _ = writeln!(s, "buffer_seconds = {}", self.buffer_seconds);
+        let _ = writeln!(s, "fps = {}", self.fps);
+        let _ = writeln!(s, "width = {}", self.width);
+        let _ = writeln!(s, "height = {}", self.height);
+        let _ = writeln!(s, "monitor = {}", self.monitor);
+        let _ = writeln!(s, "capture_offset_x = {}", self.capture_offset_x);
+        let _ = writeln!(s, "capture_offset_y = {}", self.capture_offset_y);
+        let _ = writeln!(s, "capture_backend = \"{}\"", self.capture_backend);
+        let _ = writeln!(s, "display = \"{}\"", self.display);
+        let _ = writeln!(s, "vaapi_device = \"{}\"", self.vaapi_device);
+        let _ = writeln!(s, "drm_device = \"{}\"", self.drm_device);
+        s.push_str("\n[encode]\n");
+        let _ = writeln!(s, "encoder = \"{}\"", self.encoder);
+        let _ = writeln!(s, "quality = {}", self.quality);
+        let _ = writeln!(s, "max_bitrate_kbps = {}", self.max_bitrate_kbps);
+        let _ = writeln!(s, "preset = \"{}\"", self.preset);
+        let _ = writeln!(s, "segment_seconds = {}", self.segment_seconds);
+        s.push_str("\n[audio]\n");
+        let _ = writeln!(s, "enabled = {}", self.audio_enabled);
+        let _ = writeln!(s, "device = \"{}\"", self.audio_device);
+        let _ = writeln!(s, "mic_device = \"{}\"", self.mic_device);
+        s.push_str("\n[hotkey]\n");
+        let _ = writeln!(s, "key = \"{}\"", self.hotkey);
+        let _ = writeln!(s, "linux_code = {}", self.hotkey_linux_code);
+        let _ = writeln!(s, "device = \"{}\"", self.hotkey_device);
+        s.push_str("\n[control]\n");
+        let _ = writeln!(s, "port = {}", self.control_port);
+        let _ = writeln!(s, "token = \"{}\"", self.control_token);
+        s.push_str("\n[runtime]\n");
+        let _ = writeln!(s, "ffmpeg_path = \"{}\"", self.ffmpeg_path);
+        let _ = writeln!(s, "max_buffer_mb = {}", self.max_buffer_mb);
+        let _ = writeln!(s, "title_prefix = \"{}\"", self.title_prefix);
+        let _ = writeln!(s, "tz_offset_minutes = {}", self.tz_offset_minutes);
+        let _ = writeln!(s, "auto_restart = {}", self.auto_restart);
+        s
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_sections_and_overrides() {
+        let text = r#"
+            # komentarz
+            [capture]
+            buffer_seconds = 45
+            fps = 120
+            [encode]
+            encoder = "nvenc"
+            quality = 18
+            [audio]
+            enabled = false
+        "#;
+        let cfg = Config::from_str_with(text, Config::default()).unwrap();
+        assert_eq!(cfg.buffer_seconds, 45.0);
+        assert_eq!(cfg.fps, 120);
+        assert_eq!(cfg.encoder, "nvenc");
+        assert_eq!(cfg.quality, 18);
+        assert!(!cfg.audio_enabled);
+    }
+
+    #[test]
+    fn default_round_trips() {
+        let cfg = Config::default();
+        let parsed = Config::from_str_with(&cfg.to_toml(), Config::default()).unwrap();
+        assert_eq!(parsed.control_port, cfg.control_port);
+        assert_eq!(parsed.encoder, cfg.encoder);
+        assert_eq!(parsed.buffer_seconds, cfg.buffer_seconds);
+    }
+}

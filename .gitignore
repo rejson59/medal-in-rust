@@ -1,0 +1,6 @@
+/target
+/clips
+*.mp4
+*.mkv
+medal.toml
+.medal-token

@@ -1,0 +1,497 @@
+//! The runtime: spawns FFmpeg, streams its fragmented MP4 output into the ring
+//! buffer, and serves clip saves from the hotkey / control socket.
+
+use crate::config::Config;
+use crate::ffmpeg::{self, Backend, EncoderKind, Ffmpeg, Plan};
+use crate::fsutil;
+use crate::hotkey;
+use crate::ipc;
+use crate::mp4::parse::{parse_moov, BoxStream, FragmentParser};
+use crate::mp4::{write, Fragment, MediaInfo};
+use crate::ring::ReplayRing;
+use crate::stats::Stats;
+use std::collections::VecDeque;
+use std::io::{BufRead, BufReader, Read};
+use std::path::PathBuf;
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+pub struct Shared {
+    pub cfg: Arc<Config>,
+    pub ring: Mutex<ReplayRing>,
+    pub info: Mutex<Option<MediaInfo>>,
+    pub stats: Arc<Stats>,
+    pub save_lock: Mutex<()>,
+    pub last_error: Mutex<String>,
+    pub running: AtomicBool,
+}
+
+pub struct SaveResult {
+    pub path: PathBuf,
+    pub bytes: u64,
+    pub seconds: f64,
+    pub fragments: usize,
+    pub elapsed_ms: u64,
+}
+
+/// Snapshot the ring and write a clip. The ring lock is held only for pointer
+/// clones, never during the disk write, so capture never stutters.
+pub fn perform_save(shared: &Shared, seconds: f64, title: &str) -> Result<SaveResult, String> {
+    let _guard = shared
+        .save_lock
+        .lock()
+        .map_err(|_| String::from("wewnetrzny blad: blokada zapisu"))?;
+    let started = Instant::now();
+
+    let info = {
+        let guard = shared
+            .info
+            .lock()
+            .map_err(|_| String::from("wewnetrzny blad: blokada informacji"))?;
+        guard
+            .clone()
+            .ok_or("enkoder jeszcze nie dostarczyl naglowka (poczekaj chwile)")?
+    };
+
+    let frags = {
+        let ring = shared
+            .ring
+            .lock()
+            .map_err(|_| String::from("wewnetrzny blad: blokada bufora"))?;
+        ring.snapshot(seconds)
+    };
+    if frags.is_empty() {
+        return Err(String::from(
+            "bufor jest pusty — nagrywanie dopiero sie rozkreca",
+        ));
+    }
+
+    let clip = write::assemble(&frags, &info, seconds)?;
+    fsutil::ensure_dir(&shared.cfg.output_dir)
+        .map_err(|e| format!("nie moge utworzyc katalogu klipow: {}", e))?;
+
+    let stamp = fsutil::format_stamp(fsutil::unix_now(), shared.cfg.tz_offset_minutes);
+    let title = fsutil::sanitize_title(title);
+    let prefix = shared.cfg.title_prefix.trim();
+    let stem = if prefix.is_empty() {
+        format!("{}_{}", stamp, title)
+    } else {
+        format!("{}_{}_{}", prefix, stamp, title)
+    };
+    let path = fsutil::unique_path(&shared.cfg.output_dir, &stem, "mp4");
+
+    let bytes = write::write_clip(&clip, &path)
+        .map_err(|e| format!("zapis klipu nie powiodl sie: {}", e))?;
+    let elapsed_ms = started.elapsed().as_millis() as u64;
+
+    shared.stats.saves.fetch_add(1, Ordering::Relaxed);
+    shared
+        .stats
+        .last_save_ms
+        .store(elapsed_ms, Ordering::Relaxed);
+    shared
+        .stats
+        .last_save_bytes
+        .store(bytes, Ordering::Relaxed);
+
+    Ok(SaveResult {
+        path,
+        bytes,
+        seconds: clip.duration_secs(),
+        fragments: frags.len(),
+        elapsed_ms,
+    })
+}
+
+fn record_error(shared: &Shared, message: &str) {
+    if let Ok(mut slot) = shared.last_error.lock() {
+        slot.clear();
+        slot.push_str(message);
+    }
+    eprintln!("[medal] {}", message);
+}
+
+// ---------------------------------------------------------------------------
+// stream pump (also used by `medal selftest`)
+// ---------------------------------------------------------------------------
+
+pub enum Event {
+    Header(MediaInfo),
+    Fragment(Fragment),
+    Ignored,
+    Eof,
+}
+
+/// Turns the FFmpeg byte stream into ready-to-store fragments.
+pub struct Pump {
+    parser: FragmentParser,
+    info: Option<MediaInfo>,
+}
+
+impl Pump {
+    pub fn new() -> Pump {
+        Pump {
+            parser: FragmentParser::new(),
+            info: None,
+        }
+    }
+
+    pub fn info(&self) -> Option<&MediaInfo> {
+        self.info.as_ref()
+    }
+
+    pub fn step<R: Read>(&mut self, stream: &mut BoxStream<R>) -> Result<Event, String> {
+        let head = match stream.next_box().map_err(|e| e.to_string())? {
+            Some(head) => head,
+            None => return Ok(Event::Eof),
+        };
+        match &head.typ {
+            b"ftyp" | b"styp" | b"sidx" => {
+                stream.skip_body(&head).map_err(|e| e.to_string())?;
+                Ok(Event::Ignored)
+            }
+            b"moov" => {
+                let body = stream.read_body(&head).map_err(|e| e.to_string())?;
+                let info = parse_moov(&body)?;
+                self.parser.rewind();
+                self.info = Some(info.clone());
+                Ok(Event::Header(info))
+            }
+            b"moof" => {
+                let moof = stream.read_box_raw(&head).map_err(|e| e.to_string())?;
+                let moof_len = moof.len();
+                let mdat = match stream.next_box().map_err(|e| e.to_string())? {
+                    Some(head) => head,
+                    None => return Ok(Event::Eof),
+                };
+                if &mdat.typ != b"mdat" {
+                    return Err(format!("oczekiwano `mdat`, otrzymano {:?}", mdat.typ));
+                }
+                let mut buf = moof;
+                buf.extend_from_slice(&mdat.raw_header);
+                stream
+                    .read_body_into(&mdat, &mut buf)
+                    .map_err(|e| e.to_string())?;
+                let info = match self.info.clone() {
+                    Some(info) => info,
+                    None => return Err(String::from("fragment przed naglowkiem `moov`")),
+                };
+                let fragment = self.parser.parse(Arc::new(buf), moof_len, &info)?;
+                Ok(Event::Fragment(fragment))
+            }
+            _ => {
+                stream.skip_body(&head).map_err(|e| e.to_string())?;
+                Ok(Event::Ignored)
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// pipeline threads
+// ---------------------------------------------------------------------------
+
+fn reader_loop(shared: Arc<Shared>, stdout: std::process::ChildStdout) {
+    let mut stream = BoxStream::new(BufReader::with_capacity(1 << 20, stdout));
+    let mut pump = Pump::new();
+
+    loop {
+        match pump.step(&mut stream) {
+            Ok(Event::Header(info)) => {
+                let tracks = info.tracks.len();
+                if let Ok(mut slot) = shared.info.lock() {
+                    *slot = Some(info);
+                }
+                if let Ok(mut ring) = shared.ring.lock() {
+                    ring.clear();
+                }
+                println!("[medal] strumien gotowy ({} tor(y)) — bufor startuje", tracks);
+            }
+            Ok(Event::Fragment(fragment)) => {
+                let bytes = fragment.bytes();
+                let samples = fragment.samples.len() as u64;
+                if let Ok(mut ring) = shared.ring.lock() {
+                    ring.push(Arc::new(fragment));
+                    let info = ring.info();
+                    shared
+                        .stats
+                        .ring_bytes
+                        .store(info.bytes, Ordering::Relaxed);
+                    shared.stats.buffer_span_ms.store(
+                        (info.span_secs * 1000.0).max(0.0) as u64,
+                        Ordering::Relaxed,
+                    );
+                }
+                shared.stats.add_fragment(bytes, samples);
+            }
+            Ok(Event::Ignored) => {}
+            Ok(Event::Eof) => break,
+            Err(e) => {
+                record_error(&shared, &e);
+                break;
+            }
+        }
+    }
+
+    shared.running.store(false, Ordering::SeqCst);
+}
+
+fn stderr_loop(stderr: std::process::ChildStderr, tail: Arc<Mutex<VecDeque<String>>>) {
+    for line in BufReader::new(stderr).lines() {
+        let line = match line {
+            Ok(line) => line,
+            Err(_) => break,
+        };
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        eprintln!("[ffmpeg] {}", trimmed);
+        if let Ok(mut guard) = tail.lock() {
+            if guard.len() >= 60 {
+                guard.pop_front();
+            }
+            guard.push_back(trimmed.to_string());
+        }
+    }
+}
+
+struct Pipeline {
+    child: Child,
+    reader: thread::JoinHandle<()>,
+    stderr: thread::JoinHandle<()>,
+    tail: Arc<Mutex<VecDeque<String>>>,
+}
+
+impl Pipeline {
+    fn start(ff: &Ffmpeg, plan: &Plan, shared: &Arc<Shared>) -> Result<Pipeline, String> {
+        let mut child = Command::new(&ff.path)
+            .args(&plan.args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("nie mozna uruchomic FFmpeg: {}", e))?;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| String::from("FFmpeg nie oddal stdout"))?;
+        let stderr = child
+            .stderr
+            .take()
+            .ok_or_else(|| String::from("FFmpeg nie oddal stderr"))?;
+        let tail = Arc::new(Mutex::new(VecDeque::new()));
+
+        let shared_thread = Arc::clone(shared);
+        let reader = thread::Builder::new()
+            .name(String::from("medal-reader"))
+            .spawn(move || reader_loop(shared_thread, stdout))
+            .map_err(|e| format!("nie moge uruchomic watku czytajacego: {}", e))?;
+
+        let tail_thread = Arc::clone(&tail);
+        let stderr = thread::Builder::new()
+            .name(String::from("medal-stderr"))
+            .spawn(move || stderr_loop(stderr, tail_thread))
+            .map_err(|e| format!("nie moge uruchomic watku logow: {}", e))?;
+
+        Ok(Pipeline {
+            child,
+            reader,
+            stderr,
+            tail,
+        })
+    }
+
+    fn stop(mut self) -> Vec<String> {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        let _ = self.reader.join();
+        let _ = self.stderr.join();
+        match self.tail.lock() {
+            Ok(guard) => guard.iter().cloned().collect(),
+            Err(_) => Vec::new(),
+        }
+    }
+}
+
+fn fallback_plan(cfg: &Config, ff: &Ffmpeg, attempt: u32) -> Option<Plan> {
+    let cpu_backend = if cfg!(windows) {
+        Some(Backend::Gdigrab)
+    } else if cfg!(target_os = "linux") {
+        Some(Backend::X11Grab)
+    } else {
+        None
+    };
+    match attempt {
+        1 => ffmpeg::build_plan(cfg, ff, Some(EncoderKind::X264), None).ok(),
+        2 => ffmpeg::build_plan(cfg, ff, Some(EncoderKind::X264), cpu_backend).ok(),
+        _ => None,
+    }
+}
+
+pub fn run(cfg: Config) -> i32 {
+    let cfg = Arc::new(cfg);
+    let ff = match Ffmpeg::detect(&cfg) {
+        Ok(ff) => ff,
+        Err(e) => {
+            eprintln!("[medal] {}", e);
+            return 2;
+        }
+    };
+    println!("[medal] {}", ff.version);
+    println!("[medal] klipy: {}", cfg.output_dir.display());
+
+    let stats = Arc::new(Stats::new());
+    let shared = Arc::new(Shared {
+        cfg: Arc::clone(&cfg),
+        ring: Mutex::new(ReplayRing::new(
+            cfg.buffer_seconds,
+            cfg.max_buffer_mb.saturating_mul(1024 * 1024),
+        )),
+        info: Mutex::new(None),
+        stats: Arc::clone(&stats),
+        save_lock: Mutex::new(()),
+        last_error: Mutex::new(String::new()),
+        running: AtomicBool::new(true),
+    });
+
+    if let Err(e) = fsutil::ensure_dir(&cfg.output_dir) {
+        eprintln!(
+            "[medal] nie moge utworzyc {}: {}",
+            cfg.output_dir.display(),
+            e
+        );
+    }
+
+    let (tx, rx) = mpsc::channel::<ipc::Command>();
+    // Never let the channel disconnect just because the control thread failed
+    // to start: that would look like a `quit` command to the main loop.
+    let _keepalive = tx.clone();
+    ipc::serve(Arc::clone(&cfg), Arc::clone(&shared), tx);
+    hotkey::spawn(Arc::clone(&cfg), Arc::clone(&shared));
+    crate::signals::install();
+
+    let mut plan = match ffmpeg::build_plan(&cfg, &ff, None, None) {
+        Ok(plan) => plan,
+        Err(e) => {
+            eprintln!("[medal] {}", e);
+            return 2;
+        }
+    };
+    println!(
+        "[medal] bufor: {:.0}s, ~{} RAM (tylko skompresowane pakiety)",
+        cfg.buffer_seconds,
+        fsutil::human_bytes(cfg.estimated_buffer_bytes())
+    );
+    println!("[medal] pipeline: {}", plan.summary);
+
+    let mut attempt = 0u32;
+    let mut exit_code = 0;
+
+    loop {
+        let mut pipeline = match Pipeline::start(&ff, &plan, &shared) {
+            Ok(pipeline) => pipeline,
+            Err(e) => {
+                eprintln!("[medal] {}", e);
+                exit_code = 2;
+                break;
+            }
+        };
+        shared.running.store(true, Ordering::SeqCst);
+        stats.set_pipeline(&plan.summary);
+
+        let mut quit = false;
+        let mut requested_restart = false;
+        loop {
+            if crate::signals::interrupted() {
+                quit = true;
+                break;
+            }
+            match rx.recv_timeout(Duration::from_millis(200)) {
+                Ok(ipc::Command::Quit) => {
+                    quit = true;
+                    break;
+                }
+                Ok(ipc::Command::Restart) => {
+                    requested_restart = true;
+                    break;
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    quit = true;
+                    break;
+                }
+            }
+            let dead = match pipeline.child.try_wait() {
+                Ok(Some(_)) => true,
+                Ok(None) => false,
+                Err(_) => true,
+            };
+            if dead || !shared.running.load(Ordering::Relaxed) {
+                break;
+            }
+        }
+
+        let tail = pipeline.stop();
+        if quit {
+            break;
+        }
+
+        if requested_restart {
+            // Manual `medal restart`: keep the configured encoder/quality.
+            println!("[medal] restart na zadanie — ta sama konfiguracja");
+            if let Ok(mut slot) = shared.info.lock() {
+                *slot = None;
+            }
+            if let Ok(mut ring) = shared.ring.lock() {
+                ring.clear();
+            }
+            continue;
+        }
+
+        eprintln!("[medal] pipeline zatrzymany");
+        if let Ok(err) = shared.last_error.lock() {
+            if !err.is_empty() {
+                eprintln!("[medal] ostatni blad: {}", err);
+            }
+        }
+        for line in tail.iter().rev().take(10).rev() {
+            eprintln!("[ffmpeg] {}", line);
+        }
+        stats.restarts.fetch_add(1, Ordering::Relaxed);
+
+        if !cfg.auto_restart {
+            exit_code = 1;
+            break;
+        }
+        attempt += 1;
+        match fallback_plan(&cfg, &ff, attempt) {
+            Some(next) => {
+                println!(
+                    "[medal] restart z bezpieczniejszym ustawieniem: {}",
+                    next.summary
+                );
+                plan = next;
+                if let Ok(mut slot) = shared.info.lock() {
+                    *slot = None;
+                }
+                if let Ok(mut ring) = shared.ring.lock() {
+                    ring.clear();
+                }
+            }
+            None => {
+                eprintln!(
+                    "[medal] nie udalo sie uruchomic zadnego pipeline'u — uruchom `medal doctor`"
+                );
+                exit_code = 1;
+                break;
+            }
+        }
+    }
+
+    println!("{}", stats.report());
+    exit_code
+}

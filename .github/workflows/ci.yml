@@ -1,0 +1,64 @@
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: build + test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Build (release)
+        run: cargo build --release --locked
+
+      - name: Tests
+        run: cargo test --locked
+
+      - name: Clippy (informacyjnie)
+        run: cargo clippy --all-targets -- -W clippy::all
+        continue-on-error: true
+
+      - name: Binary size / version
+        shell: bash
+        run: |
+          ./target/release/medal --version || ./target/release/medal.exe --version
+
+  selftest:
+    name: pipeline selftest (ffmpeg + synthetic source)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Install FFmpeg
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+
+      - name: Build
+        run: cargo build --release --locked
+
+      - name: Selftest (capture -> ring -> mp4 -> verify)
+        run: ./target/release/medal selftest
+
+      - name: Diagnostyka
+        run: ./target/release/medal doctor
+
+      - name: Artefakt klipu
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: selftest-clip
+          path: /tmp/medal-selftest/selftest.mp4
+          if-no-files-found: warn

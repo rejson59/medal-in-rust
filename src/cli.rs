@@ -1,0 +1,178 @@
+//! Argument parsing without clap: keeps the binary tiny and dependency free.
+
+use std::path::PathBuf;
+
+pub struct Args {
+    pub command: String,
+    pub positional: Vec<String>,
+    pub config: Option<PathBuf>,
+    pub port: Option<u16>,
+    pub seconds: Option<f64>,
+    pub title: Option<String>,
+    pub encoder: Option<String>,
+    pub backend: Option<String>,
+    pub fps: Option<u32>,
+    pub buffer_seconds: Option<f64>,
+    pub output: Option<PathBuf>,
+    pub quality: Option<u32>,
+    pub no_hotkey: bool,
+    pub help: bool,
+}
+
+impl Args {
+    fn new() -> Args {
+        Args {
+            command: String::new(),
+            positional: Vec::new(),
+            config: None,
+            port: None,
+            seconds: None,
+            title: None,
+            encoder: None,
+            backend: None,
+            fps: None,
+            buffer_seconds: None,
+            output: None,
+            quality: None,
+            no_hotkey: false,
+            help: false,
+        }
+    }
+}
+
+fn split_flag(arg: &str) -> Option<(&str, Option<String>)> {
+    let rest = if let Some(rest) = arg.strip_prefix("--") {
+        rest
+    } else if let Some(rest) = arg.strip_prefix('-') {
+        rest
+    } else {
+        return None;
+    };
+    if rest.is_empty() {
+        return None;
+    }
+    match rest.split_once('=') {
+        Some((key, value)) => Some((key, Some(value.to_string()))),
+        None => Some((rest, None)),
+    }
+}
+
+fn value_of(inline: Option<String>, argv: &[String], idx: &mut usize) -> Option<String> {
+    if inline.is_some() {
+        return inline;
+    }
+    let next = *idx + 1;
+    if next < argv.len() {
+        *idx = next;
+        Some(argv[next].clone())
+    } else {
+        None
+    }
+}
+
+fn parse_f64(text: &str) -> Option<f64> {
+    text.trim().replace(',', ".").parse::<f64>().ok()
+}
+
+fn parse_u32(text: &str) -> Option<u32> {
+    text.trim().parse::<u32>().ok()
+}
+
+pub fn parse(argv: &[String]) -> Result<Args, String> {
+    let mut out = Args::new();
+    let mut idx = 0usize;
+
+    while idx < argv.len() {
+        let arg = argv[idx].clone();
+        if !arg.starts_with('-') {
+            if out.command.is_empty() {
+                out.command = arg;
+            } else {
+                out.positional.push(arg);
+            }
+            idx += 1;
+            continue;
+        }
+
+        let (key, inline) = match split_flag(&arg) {
+            Some(pair) => pair,
+            None => {
+                idx += 1;
+                continue;
+            }
+        };
+        let key = key.to_ascii_lowercase();
+        match key.as_str() {
+            "help" | "h" | "?" => out.help = true,
+            "version" | "v" => out.command = String::from("version"),
+            "no-hotkey" => out.no_hotkey = true,
+            "config" | "c" => out.config = value_of(inline, argv, &mut idx).map(PathBuf::from),
+            "port" => {
+                out.port = value_of(inline, argv, &mut idx)
+                    .and_then(|value| parse_u32(&value))
+                    .map(|port| port as u16);
+            }
+            "seconds" | "secs" | "s" => {
+                out.seconds = value_of(inline, argv, &mut idx).and_then(|v| parse_f64(&v))
+            }
+            "title" | "t" => out.title = value_of(inline, argv, &mut idx),
+            "encoder" | "e" => out.encoder = value_of(inline, argv, &mut idx),
+            "backend" | "capture" => out.backend = value_of(inline, argv, &mut idx),
+            "fps" => out.fps = value_of(inline, argv, &mut idx).and_then(|v| parse_u32(&v)),
+            "buffer" | "buffer-seconds" => {
+                out.buffer_seconds = value_of(inline, argv, &mut idx).and_then(|v| parse_f64(&v))
+            }
+            "output" | "out" | "dir" => {
+                out.output = value_of(inline, argv, &mut idx).map(PathBuf::from)
+            }
+            "quality" | "cq" | "crf" => {
+                out.quality = value_of(inline, argv, &mut idx).and_then(|v| parse_u32(&v))
+            }
+            other => return Err(format!("nieznana opcja `--{}`", other)),
+        }
+        idx += 1;
+    }
+
+    if out.command.is_empty() {
+        out.command = String::from("run");
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn parses_subcommand_and_values() {
+        let parsed = parse(&args(&[
+            "save",
+            "--seconds",
+            "20",
+            "--title=ace 1v5",
+            "--port",
+            "43500",
+        ]))
+        .unwrap();
+        assert_eq!(parsed.command, "save");
+        assert_eq!(parsed.seconds, Some(20.0));
+        assert_eq!(parsed.title.as_deref(), Some("ace 1v5"));
+        assert_eq!(parsed.port, Some(43500));
+    }
+
+    #[test]
+    fn defaults_to_run() {
+        let parsed = parse(&args(&["--fps", "120"])).unwrap();
+        assert_eq!(parsed.command, "run");
+        assert_eq!(parsed.fps, Some(120));
+    }
+
+    #[test]
+    fn rejects_unknown_flags() {
+        assert!(parse(&args(&["run", "--wat"])).is_err());
+    }
+}

@@ -1,0 +1,44 @@
+# medal — przykładowa konfiguracja
+# Skopiuj do medal.toml albo uruchom `medal config`.
+
+[capture]
+output_dir = "clips"
+buffer_seconds = 30
+fps = 60
+width = 0                # 0 = natywna rozdzielczość
+height = 0
+monitor = 0
+capture_offset_x = 0
+capture_offset_y = 0
+capture_backend = "auto" # auto | ddagrab | gdigrab | x11grab | kmsgrab
+display = ":0.0"
+vaapi_device = "/dev/dri/renderD128"
+drm_device = "/dev/dri/card0"
+
+[encode]
+encoder = "auto"         # auto | nvenc | nvenc_hevc | amf | amf_hevc | qsv | vaapi | videotoolbox | x264 | x265
+quality = 21             # 1..51, mniej = lepszy obraz
+preset = "p4"            # GPU: p1..p7 | CPU: ultrafast..veryslow
+segment_seconds = 2
+max_bitrate_kbps = 0
+
+[audio]
+enabled = true
+device = ""              # Windows: "Stereo Mix" / VB-Cable, Linux: "default"
+mic_device = ""
+
+[hotkey]
+key = "F8"
+linux_code = 66
+device = "/dev/input/event0"
+
+[control]
+port = 42173
+token = ""
+
+[runtime]
+ffmpeg_path = "ffmpeg"
+max_buffer_mb = 512
+title_prefix = ""
+tz_offset_minutes = 60
+auto_restart = true

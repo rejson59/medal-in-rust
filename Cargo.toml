@@ -1,0 +1,28 @@
+[package]
+name = "medal"
+version = "1.0.0"
+edition = "2021"
+rust-version = "1.66"
+description = "Medal-style game clipper rewritten in Rust: GPU replay buffer, zero-copy packet ring, instant clips"
+license = "MIT"
+authors = ["medal-in-rust contributors"]
+readme = "README.md"
+
+[[bin]]
+name = "medal"
+path = "src/main.rs"
+
+# Zero dependencies on purpose:
+#  * builds offline (no crates.io, no vendored registry)
+#  * no supply-chain surface in a program that runs with your games
+[dependencies]
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[profile.dev]
+opt-level = 1
