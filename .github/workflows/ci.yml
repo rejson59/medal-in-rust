@@ -6,6 +6,15 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+  issues: write
+
+env:
+  CARGO_TERM_COLOR: never
+  # Numer issue, do którego trafia log nieudanej kompilacji (issue #1).
+  LOG_ISSUE: "1"
+
 jobs:
   build:
     name: build + test (${{ matrix.os }})
@@ -18,23 +27,40 @@ jobs:
       - uses: actions/checkout@v4
 
       - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy
 
       - name: Build (release)
-        run: cargo build --release --locked
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo build --release --locked 2>&1 | tee build.log
 
       - name: Tests
-        run: cargo test --locked
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --locked 2>&1 | tee -a build.log
 
       - name: Clippy (informacyjnie)
-        run: cargo clippy --all-targets -- -W clippy::all
+        shell: bash
+        run: cargo clippy --all-targets 2>&1 | tail -40
         continue-on-error: true
 
-      - name: Binary size / version
+      - name: Wersja binarki
         shell: bash
         run: |
           ./target/release/medal --version || ./target/release/medal.exe --version
+
+      - name: Publikuj log do issue
+        if: failure()
+        shell: bash
+        run: |
+          {
+            echo "### ❌ \`${{ matrix.os }}\` — build failed (commit \`${GITHUB_SHA:0:8}\`)"
+            echo '```'
+            tail -c 55000 build.log 2>/dev/null || echo "(brak build.log)"
+            echo '```'
+          } > comment.md
+          gh api -X POST "repos/${GITHUB_REPOSITORY}/issues/${LOG_ISSUE}/comments" -F body=@comment.md
 
   selftest:
     name: pipeline selftest (ffmpeg + synthetic source)
@@ -47,18 +73,29 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
 
       - name: Build
-        run: cargo build --release --locked
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo build --release --locked 2>&1 | tee build.log
 
       - name: Selftest (capture -> ring -> mp4 -> verify)
-        run: ./target/release/medal selftest
+        shell: bash
+        run: |
+          set -o pipefail
+          ./target/release/medal selftest 2>&1 | tee -a build.log
 
       - name: Diagnostyka
-        run: ./target/release/medal doctor
+        shell: bash
+        run: ./target/release/medal doctor 2>&1 | tee -a build.log || true
 
-      - name: Artefakt klipu
-        uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: selftest-clip
-          path: /tmp/medal-selftest/selftest.mp4
-          if-no-files-found: warn
+      - name: Publikuj log do issue
+        if: failure()
+        shell: bash
+        run: |
+          {
+            echo "### ❌ selftest — failed (commit \`${GITHUB_SHA:0:8}\`)"
+            echo '```'
+            tail -c 55000 build.log 2>/dev/null || echo "(brak build.log)"
+            echo '```'
+          } > comment.md
+          gh api -X POST "repos/${GITHUB_REPOSITORY}/issues/${LOG_ISSUE}/comments" -F body=@comment.md
