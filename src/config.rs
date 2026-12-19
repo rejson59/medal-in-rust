@@ -516,6 +516,11 @@ impl Config {
                 self.ten_bit = parse_bool(value).ok_or("oczekiwano true/false")?
             }
             "custom_args" | "input_args" => self.custom_args = unquote(value),
+            "draw_mouse" | "draw_cursor" => {
+                self.draw_cursor = parse_bool(value).ok_or("oczekiwano true/false")?
+            }
+            "game_volume" => self.game_volume = parse_f32(value).ok_or("oczekiwano liczby")?,
+            "mic_volume" => self.mic_volume = parse_f32(value).ok_or("oczekiwano liczby")?,
             "input_pipe" | "pipe" => self.input_pipe = unquote(value),
             "pipe_format" => self.pipe_format = unquote(value),
             "quality" => self.quality = parse_u64(value).ok_or("oczekiwano liczby")? as u32,
@@ -663,6 +668,7 @@ impl Config {
         let _ = writeln!(s, "input_pipe = \"{}\"", self.input_pipe);
         let _ = writeln!(s, "pipe_format = \"{}\"", self.pipe_format);
         let _ = writeln!(s, "custom_args = \"{}\"", self.custom_args);
+        let _ = writeln!(s, "draw_mouse = {}", self.draw_cursor);
         s.push_str("\n[encode]\n");
         let _ = writeln!(s, "encoder = \"{}\"", self.encoder);
         let _ = writeln!(s, "codec = \"{}\"", self.codec);
@@ -671,7 +677,6 @@ impl Config {
         let _ = writeln!(s, "max_bitrate_kbps = {}", self.max_bitrate_kbps);
         let _ = writeln!(s, "preset = \"{}\"", self.preset);
         let _ = writeln!(s, "segment_seconds = {}", self.segment_seconds);
-        let _ = writeln!(s, "draw_mouse = {}", self.draw_cursor);
         s.push_str("\n[audio]\n");
         let _ = writeln!(s, "enabled = {}", self.audio_enabled);
         let _ = writeln!(s, "device = \"{}\"", self.audio_device);
