@@ -145,7 +145,7 @@ fn update_check(source: Option<String>, report: Option<PathBuf>) -> i32 {
     };
     match &result {
         Ok(_) => medal::logging::log_info("update", text.trim()),
-        Err(error) => medal::logging::log_error("update", text.trim()),
+        Err(_) => medal::logging::log_error("update", text.trim()),
     }
     if let Some(path) = report {
         if let Some(parent) = path.parent() {

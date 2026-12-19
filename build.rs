@@ -60,16 +60,19 @@ fn main() {
         }
     };
 
-    let mut resources: Vec<(u32, u32, Vec<u8>)> = Vec::new();
+    let mut resources: Vec<(u32, u32, u16, Vec<u8>)> = Vec::new();
     // Ikony: kazdy obraz osobno (ID 1..N), potem grupa, ktora je spina.
+    // Flagi pamieci jak w rc.exe: ikony MOVEABLE|PURE|DISCARDABLE, reszta MOVEABLE|PURE.
+    const FLAGS_ICON: u16 = 0x0030 | 0x1000;
+    const FLAGS_DATA: u16 = 0x0030;
     for (index, image) in images.iter().enumerate() {
-        resources.push((RT_ICON, index as u32 + 1, image.data.clone()));
+        resources.push((RT_ICON, index as u32 + 1, FLAGS_ICON, image.data.clone()));
     }
     if !images.is_empty() {
-        resources.push((RT_GROUP_ICON, 1, group_icon(&images)));
+        resources.push((RT_GROUP_ICON, 1, FLAGS_ICON, group_icon(&images)));
     }
-    resources.push((RT_VERSION, 1, version_info(&version)));
-    resources.push((RT_MANIFEST, 1, manifest(&version).into_bytes()));
+    resources.push((RT_VERSION, 1, FLAGS_DATA, version_info(&version)));
+    resources.push((RT_MANIFEST, 1, FLAGS_DATA, manifest(&version).into_bytes()));
 
     let res = build_res(&resources);
     let res_path = out_dir.join("medal-resources.res");
@@ -291,21 +294,42 @@ fn align4(value: usize) -> usize {
     (value + 3) & !3
 }
 
-/// Plik `.res`: nagłówek 32 B na zasób (`HeaderSize = 0x20`, typ i nazwa jako
-/// ordinaly), dane wyrównane do DWORD.
-fn build_res(resources: &[(u32, u32, Vec<u8>)]) -> Vec<u8> {
+/// Plik `.res` (format MS Res) — tak jak pisze go `rc.exe`/`llvm-rc`:
+///
+/// ```text
+/// DWORD DataSize
+/// DWORD HeaderSize            // od początku nagłówka do danych (tu: 0x20)
+/// WORD  0xFFFF, WORD type     // identyfikator liczbowy = 0xFFFF + ordinal
+/// WORD  0xFFFF, WORD name     // (napis byłby kodowany jako UTF-16)
+/// <pad do 4>
+/// DWORD DataVersion
+/// WORD  MemoryFlags
+/// WORD  LanguageId
+/// DWORD Version
+/// DWORD Characteristics
+/// <dane>
+/// <pad do 4>
+/// ```
+fn build_res(resources: &[(u32, u32, u16, Vec<u8>)]) -> Vec<u8> {
     let mut out = Vec::new();
-    for (kind, name, data) in resources {
-        // Pola typu/nazwy z flagą 0x8000 oznaczają ordinal.
+    for (kind, name, flags, data) in resources {
+        let header_start = out.len();
         out.extend_from_slice(&(data.len() as u32).to_le_bytes()); // DataSize
         out.extend_from_slice(&0x20u32.to_le_bytes()); // HeaderSize
-        out.extend_from_slice(&(kind | 0x8000_0000).to_le_bytes());
-        out.extend_from_slice(&(name | 0x8000_0000).to_le_bytes());
+        out.extend_from_slice(&0xFFFFu16.to_le_bytes()); // typ: ordinal
+        out.extend_from_slice(&(*kind as u16).to_le_bytes());
+        out.extend_from_slice(&0xFFFFu16.to_le_bytes()); // nazwa: ordinal
+        out.extend_from_slice(&(*name as u16).to_le_bytes());
         out.extend_from_slice(&0u32.to_le_bytes()); // DataVersion
-        out.extend_from_slice(&0x0030u16.to_le_bytes()); // MemoryFlags: MOVEABLE|PURE
+        out.extend_from_slice(&flags.to_le_bytes()); // MemoryFlags
         out.extend_from_slice(&LANG_EN_US.to_le_bytes());
         out.extend_from_slice(&0u32.to_le_bytes()); // Version
         out.extend_from_slice(&0u32.to_le_bytes()); // Characteristics
+        debug_assert_eq!(
+            out.len() - header_start,
+            32,
+            "naglowek .res musi miec dokladnie 32 B"
+        );
         out.extend_from_slice(data);
         let padded = align4(out.len());
         out.resize(padded, 0);

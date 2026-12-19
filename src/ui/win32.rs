@@ -463,7 +463,7 @@ extern "system" {
         y: i32,
         reserved: i32,
         hwnd: Hwnd,
-        rect: *const Rect,
+        rect: *const c_void,
     ) -> i32;
     pub fn ClientToScreen(hwnd: Hwnd, point: *mut Point) -> Bool;
     pub fn DragQueryFileW(drop: *mut c_void, index: u32, file: *mut u16, max: u32) -> u32;
