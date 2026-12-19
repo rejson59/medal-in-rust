@@ -234,6 +234,17 @@ moze sie rozjechac z tym, co widzi uzytkownik. Sekrety sa czyszczone na poziomie
 (`control_token`, `share_webhook`, `share_hook` -> `«ukryte»`), a sciezka domowa zamieniana na `~`.
 Kazda sekcja jest ucinana do 220 linii, zeby raport nie puchl.
 
+**Pomiar enkoderow (`bench --matrix`).** Petla po wszystkich `EncoderKind`: odsiew po liscie
+FFmpeg, potem probe jednej klatki (`encoder_works`), potem krotki `build_plan` + syntetyczne
+przechwycenie i telemetria `-progress`. Wyniki sortowane po zapasie; dwie rekomendacje liczone
+czystymi funkcjami (`pick_fastest` — sprzet z zapasem >= 1.15x, `pick_leanest` — najmniejszy
+bitrate przy zapasie >= 1.5x), wiec da sie je testowac bez GPU.
+
+**Wayland.** Swiadoma decyzja: zamiast klienta portalu `input_pipe` (helper -> stdin FFmpeg),
+bo to dziala z `wf-recorder`, `gst-launch-1.0 pipewiresrc` i dowolnym innym zrodlem. Warianty
+i ograniczenia opisuje `docs/WAYLAND.md`; natywny backend portalu wymaga D-Bus + PipeWire
+(bez crate'ow to tysiace linii protokolu), dlatego pozostaje w roadmapie.
+
 ## 12. Weryfikacja
 
 Format został sprawdzony na prawdziwym strumieniu FFmpeg 9.0 (`testsrc2` + `libx264`,

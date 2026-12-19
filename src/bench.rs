@@ -287,19 +287,15 @@ pub fn matrix(cfg: &Config, seconds: f64) -> i32 {
     let target = seconds.clamp(3.0, 30.0);
     println!("medal bench --matrix — porownanie enkoderow na tej maszynie");
     println!("[matrix] {}", ff.version);
+    let resolution = if bench_cfg.width > 0 && bench_cfg.height > 0 {
+        format!("{}x{}", bench_cfg.width, bench_cfg.height)
+    } else {
+        String::from("natywna rozdzielczosc")
+    };
     println!(
-        "[matrix] {}s materialu na enkoder, {}x{}@{} fps, CQ {}, {}",
+        "[matrix] {}s materialu na enkoder, {}@{} fps, CQ {}, {}",
         target,
-        if bench_cfg.width > 0 {
-            bench_cfg.width.to_string()
-        } else {
-            String::from("native")
-        },
-        if bench_cfg.height > 0 {
-            bench_cfg.height.to_string()
-        } else {
-            String::from("native")
-        },
+        resolution,
         bench_cfg.fps,
         bench_cfg.quality,
         if bench_cfg.ten_bit { "10-bit" } else { "8-bit" }

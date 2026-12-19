@@ -700,8 +700,10 @@ fn doctor(cfg: &Config) -> i32 {
                 }
             );
         }
-        if ffmpeg::find_binary("wf-recorder").is_some() {
-            println!("    gotowa konfiguracja (nagrywanie calego ekranu przez wf-recorder):");
+        let wf = ffmpeg::find_binary("wf-recorder").is_some();
+        let gst = ffmpeg::find_binary("gst-launch-1.0").is_some();
+        if wf {
+            println!("    gotowa konfiguracja (caly ekran przez wf-recorder):");
             println!("      [capture]");
             println!("      capture_backend = \"pipe\"");
             println!("      width = 1920      # rozdzielczosc Twojego ekranu");
@@ -709,10 +711,23 @@ fn doctor(cfg: &Config) -> i32 {
             println!("      fps = 60");
             println!("      input_pipe = \"wf-recorder -c rawvideo -f -\"");
             println!("    (jesli obraz jest przeklamany, zmien pipe_format = \"nv12\")");
-        } else {
-            println!("    zainstaluj `wf-recorder` i użyj capture.input_pipe — patrz README");
         }
+        if gst {
+            println!("    alternatywa przez PipeWire (portal/gnome-shell, bez wf-recorder):");
+            println!("      input_pipe = \"gst-launch-1.0 -q pipewiresrc ! videoconvert ! video/x-raw,format=BGRA ! fdsink fd=1\"");
+            println!("      pipe_format = \"bgra\"");
+        }
+        if !wf && !gst {
+            println!("    zainstaluj `wf-recorder` (wlroots) albo `gstreamer1.0-pipewire` i uzyj capture.input_pipe");
+        }
+        println!("    szczegoly i warianty: docs/WAYLAND.md");
         println!("    alternatywy: capture_backend = \"kmsgrab\" (DRM, wymaga uprawnien do /dev/dri)");
+        if std::path::Path::new("/usr/libexec/xdg-desktop-portal").exists()
+            || std::path::Path::new("/usr/lib/xdg-desktop-portal").exists()
+        {
+            println!("    portal xdg-desktop-portal jest w systemie, ale natywny backend to nadal");
+            println!("    roadmapa (D-Bus + PipeWire) — dzis najblizej celu jest pipewiresrc w input_pipe");
+        }
     }
 
     println!("\n  udostepnianie:");

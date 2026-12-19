@@ -245,8 +245,10 @@ input_pipe = "wf-recorder -c rawvideo -f -"
 pipe_format = "bgra"    # gdy obraz jest przekłamany: "nv12"
 ```
 
+Inne warianty (PipeWire przez `gst-launch-1.0 pipewiresrc`, `kmsgrab`, multi-monitor, dobór
+`pipe_format`, tabela typowych problemów): [`docs/WAYLAND.md`](docs/WAYLAND.md).
 `auto` wybierze `kmsgrab`, gdy `input_pipe` jest pusty i nie ma `DISPLAY`. Natywny backend
-xdg-desktop-portal/PipeWire jest w roadmapie.
+xdg-desktop-portal/PipeWire jest w roadmapie — dlaczego to duży projekt, opisuje ten dokument.
 
 **macOS** — `avfoundation` + VideoToolbox, sterowanie przez `medal save`; autostart przez
 `~/Library/LaunchAgents/pl.medal.clipper.plist` (`medal autostart on`).
@@ -260,6 +262,7 @@ Autostart: Windows `HKCU\...\Run` (uruchamiane zminimalizowane; `--tray` = ikona
 medal doctor     # enkodery GPU (H.264/HEVC/AV1), filtry, źródła, audio, szacowany RAM
 medal selftest   # syntetyczne 720p60 -> bufor -> klip -> ponowny parse pliku
 medal bench      # realny zapas enkodera (x realtime), bitrate, RAM bufora, czas zapisu
+medal bench --matrix  # który enkoder na tym sprzęcie jest najszybszy/najoszczędniejszy
 medal audio      # urządzenia audio: pętla systemowa vs mikrofony
 medal status     # na żywo: fps enkodera, zapas (speed), drop_frames, bitrate, bufor
 medal report     # wszystko powyższe w jednym pliku do wysłania (sekrety ukryte)
@@ -319,7 +322,7 @@ przy Twoich ustawieniach i ile trwa zapis klipu.
 - [x] `capture.input_pipe` — Wayland (wf-recorder) i dowolne źródło surowych klatek
 - [x] workflow wydań: binarki dla trzech systemów + sumy kontrolne
 - [x] ikona w zasobniku Windows (`medal tray`, `autostart on --tray`)
-- [ ] natywny backend `xdg-desktop-portal` (Wayland bez helperów)
+- [ ] natywny backend `xdg-desktop-portal` (Wayland bez helperów) — obejście: `pipewiresrc` w `input_pipe`, patrz [`docs/WAYLAND.md`](docs/WAYLAND.md)
 - [x] interaktywny podgląd klipu w terminalu (`medal browse`)
 
 ## Licencja
