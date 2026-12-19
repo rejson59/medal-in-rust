@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct RingInfo {
+    #[allow(dead_code)]
     pub fragments: usize,
     pub bytes: u64,
     pub span_secs: f64,
@@ -31,7 +32,7 @@ impl ReplayRing {
             frags: VecDeque::new(),
             bytes: 0,
             window: window_secs.max(1.0),
-            max_bytes: max_bytes.max(8 * 1024 * 1024),
+            max_bytes: max_bytes.max(1024),
         }
     }
 

@@ -87,6 +87,8 @@ pub fn trigger_save(shared: &Shared) {
 mod imp {
     use super::*;
 
+    // `GetAsyncKeyState` lives in user32.dll — MSVC needs the import library.
+    #[link(name = "user32")]
     extern "system" {
         fn GetAsyncKeyState(vkey: i32) -> i16;
     }

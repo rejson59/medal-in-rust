@@ -33,6 +33,7 @@ pub struct SaveResult {
     pub path: PathBuf,
     pub bytes: u64,
     pub seconds: f64,
+    #[allow(dead_code)]
     pub fragments: usize,
     pub elapsed_ms: u64,
 }
@@ -202,13 +203,20 @@ fn reader_loop(shared: Arc<Shared>, stdout: std::process::ChildStdout) {
         match pump.step(&mut stream) {
             Ok(Event::Header(info)) => {
                 let tracks = info.tracks.len();
+                let audio = info
+                    .audio()
+                    .map(|t| format!(", audio {} Hz/{} kan.", t.sample_rate, t.channels))
+                    .unwrap_or_default();
                 if let Ok(mut slot) = shared.info.lock() {
                     *slot = Some(info);
                 }
                 if let Ok(mut ring) = shared.ring.lock() {
                     ring.clear();
                 }
-                println!("[medal] strumien gotowy ({} tor(y)) — bufor startuje", tracks);
+                println!(
+                    "[medal] strumien gotowy: {} tor(y){} — bufor startuje",
+                    tracks, audio
+                );
             }
             Ok(Event::Fragment(fragment)) => {
                 let bytes = fragment.bytes();
@@ -239,7 +247,7 @@ fn reader_loop(shared: Arc<Shared>, stdout: std::process::ChildStdout) {
     shared.running.store(false, Ordering::SeqCst);
 }
 
-fn stderr_loop(stderr: std::process::ChildStderr, tail: Arc<Mutex<VecDeque<String>>>) {
+pub fn stderr_loop(stderr: std::process::ChildStderr, tail: Arc<Mutex<VecDeque<String>>>) {
     for line in BufReader::new(stderr).lines() {
         let line = match line {
             Ok(line) => line,
@@ -386,7 +394,13 @@ pub fn run(cfg: Config) -> i32 {
         cfg.buffer_seconds,
         fsutil::human_bytes(cfg.estimated_buffer_bytes())
     );
-    println!("[medal] pipeline: {}", plan.summary);
+    println!(
+        "[medal] pipeline: {} (enkoder: {}, zrodlo: {}, audio: {})",
+        plan.summary,
+        plan.encoder.codec(),
+        plan.backend.label(),
+        if plan.audio { "tak" } else { "nie" }
+    );
 
     let mut attempt = 0u32;
     let mut exit_code = 0;

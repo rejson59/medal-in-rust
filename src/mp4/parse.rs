@@ -71,6 +71,7 @@ pub struct BoxHead {
     pub size: u64,
     pub header_len: u64,
     /// Number of stream bytes consumed before this box started.
+    #[allow(dead_code)]
     pub pos: u64,
     pub raw_header: Vec<u8>,
 }

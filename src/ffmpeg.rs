@@ -69,6 +69,7 @@ impl EncoderKind {
         )
     }
 
+    #[allow(dead_code)]
     pub fn is_cpu(self) -> bool {
         matches!(self, EncoderKind::X264 | EncoderKind::X265)
     }

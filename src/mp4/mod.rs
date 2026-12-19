@@ -43,6 +43,7 @@ impl TrackInfo {
         }
     }
 
+    #[allow(dead_code)] // API dla przyszlych klientow (seek/edycja)
     pub fn ticks(&self, seconds: f64) -> u64 {
         let raw = seconds * self.timescale as f64;
         if raw <= 0.0 {
@@ -87,6 +88,7 @@ impl Fragment {
         self.buf.len() as u64
     }
 
+    #[allow(dead_code)] // uzywane w testach i przez przyszlą galerię
     pub fn payload(&self, sample: &SampleView) -> Option<&[u8]> {
         let end = sample.off.checked_add(sample.size as usize)?;
         self.buf.get(sample.off..end)
@@ -108,6 +110,7 @@ pub struct MediaInfo {
 }
 
 impl MediaInfo {
+    #[allow(dead_code)]
     pub fn track(&self, id: u32) -> Option<&TrackInfo> {
         self.tracks.iter().find(|t| t.id == id)
     }

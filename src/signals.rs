@@ -18,8 +18,8 @@ mod imp {
     pub fn install() {
         // SIGINT = 2, SIGTERM = 15
         unsafe {
-            signal(2, on_signal as usize);
-            signal(15, on_signal as usize);
+            signal(2, on_signal as *const () as usize);
+            signal(15, on_signal as *const () as usize);
         }
     }
 

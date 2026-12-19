@@ -186,9 +186,6 @@ impl Bw {
         }
     }
 
-    fn bu8(&mut self, v: u8) {
-        self.buf.push(v);
-    }
     fn bu16(&mut self, v: u16) {
         self.buf.extend_from_slice(&v.to_be_bytes());
     }
