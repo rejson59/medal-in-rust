@@ -413,7 +413,8 @@ impl App {
         }
         let mut y = rows_top;
         let row_h = self.px(52);
-        for (index, clip) in self.snapshot.clips.iter().take(4).enumerate() {
+        let recent = self.snapshot.clips.clone();
+        for (index, clip) in recent.iter().take(4).enumerate() {
             let row = Rect::new(area.left, y, area.right, y + row_h);
             p.card(row, self.px(10), palette.surface, palette.border);
             let name = clip
@@ -509,12 +510,13 @@ impl App {
         }
 
         let row_h = self.px(58);
-        let total = self.snapshot.clips.len();
+        let clips = self.snapshot.clips.clone();
+        let total = clips.len();
         let visible = (((area.bottom - list_top) / (row_h + self.px(8))).max(1)) as usize;
         let first = ((self.scroll / (row_h + self.px(8)) as f32) as usize).min(total.saturating_sub(1));
         let mut y = list_top;
         for index in first..total.min(first + visible) {
-            let clip = &self.snapshot.clips[index];
+            let clip = &clips[index];
             let row = Rect::new(area.left, y, area.right, y + row_h);
             p.card(row, self.px(10), palette.surface, palette.border);
             let name = clip

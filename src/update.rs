@@ -15,6 +15,8 @@
 
 use std::cmp::Ordering;
 
+use self::json::Json;
+
 /// Wersja tej kompilacji (z `Cargo.toml`, wstawiona przez `build.rs`).
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 

@@ -8,7 +8,7 @@
 
 use std::ptr;
 
-use super::app::{Action, TRAY_MESSAGE};
+use super::app::{Action, Page, TRAY_MESSAGE};
 use super::win32::{self, Hicon, Hwnd, Hmenu, NotifyIconDataW};
 
 pub struct Tray {
