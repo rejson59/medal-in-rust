@@ -381,10 +381,10 @@ fn shell_join(args: &[String]) -> String {
         if !out.is_empty() {
             out.push(' ');
         }
-        let needs_quotes = arg.is_empty()
-            || arg
-                .chars()
-                .any(|ch| ch.is_whitespace() || ch == '"' || ch == '\'');
+        // Cudzyslow tylko tam, gdzie naprawde trzeba (spacja albo pusty argument).
+        // Backslash nie wymaga cytowania: w cmd jest zwyklym znakiem, a sciezki
+        // z bashem trafiaja tu rzadko — wtedy i tak warto wkleic recznie.
+        let needs_quotes = arg.is_empty() || arg.chars().any(|ch| ch.is_whitespace() || ch == '"');
         if needs_quotes {
             out.push('"');
             for ch in arg.chars() {
@@ -895,19 +895,23 @@ mod tests {
 
     #[test]
     fn shell_join_quotes_only_what_needs_it() {
-        let args: Vec<String> = [
-            "-hide_banner",
-            "-i",
-            "ddagrab=framerate=60:output_idx=0",
-            "tytul z spacja",
-            r"c:\temp\clip.mp4",
-        ]
-        .iter()
-        .map(|value| value.to_string())
-        .collect();
+        let args: Vec<String> = vec![
+            String::from("-hide_banner"),
+            String::from("-i"),
+            String::from("ddagrab=framerate=60:output_idx=0"),
+            String::from("tytul z spacja"),
+            String::from(r"c:\temp\clip.mp4"),
+            String::from(r"c:\Program Files\medal\clip.mp4"),
+            String::new(),
+        ];
         let joined = shell_join(&args);
         assert!(joined.starts_with("-hide_banner -i ddagrab="));
         assert!(joined.contains(r#""tytul z spacja""#));
-        assert!(joined.contains(r#""c:\\temp\\clip.mp4""#));
+        // Sciezka bez spacji zostaje bez cudzyslowu (czytelniejsza do wklejenia).
+        assert!(joined.contains(r" c:\temp\clip.mp4 "));
+        // Spacja -> cudzyslow + podwojone backslashe.
+        assert!(joined.contains(r#""c:\\Program Files\\medal\\clip.mp4""#));
+        // Pusty argument musi zostac widoczny.
+        assert!(joined.ends_with(" \"\""));
     }
 }
