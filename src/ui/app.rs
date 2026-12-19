@@ -1,0 +1,1593 @@
+//! Aplikacja okienkowa `medal-desktop`: okno, obsługa komunikatów, stan UI.
+//!
+//! Okno jest w pełni rysowane przez aplikację (GDI): własny pasek tytułu,
+//! sidebar, strony i animacje mikro. Ramka systemowa jest usunięta przez
+//! `WM_NCCALCSIZE`, ale zachowane są zachowania Windows: przeciąganie,
+//! Aero Snap (przez `HTCAPTION`), zmiana rozmiaru (krawędzie), maksymalizacja.
+//! Wątek UI nigdy nie blokuje się na I/O — wszystko idzie przez `task::Bus`.
+
+#![allow(dead_code)]
+
+use std::ptr;
+use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use crate::paths;
+use crate::update::{CheckOutcome, Release};
+
+use super::draw::{Fonts, Painter};
+use super::settings::Settings;
+use super::task::{self, Bus, Event, Snapshot, ToastKind};
+use super::theme::{self, Mode, Palette};
+use super::tray::Tray;
+use super::win32::{self, Hdc, Hwnd, Lparam, Lresult, Point, Rect, Wparam};
+
+pub const CLASS_NAME: &str = "MedalDesktopWindow";
+const TIMER_ANIM: usize = 1;
+const TIMER_CLOCK: usize = 2;
+/// Komunikat ikony w zasobniku (`WM_APP + 10`, jak w klasycznym `NOTIFYICONDATA`).
+pub const TRAY_MESSAGE: u32 = win32::WM_APP + 10;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Page {
+    Home,
+    Clips,
+    Settings,
+    Updates,
+    Logs,
+}
+
+impl Page {
+    pub fn all() -> [Page; 5] {
+        [Page::Home, Page::Clips, Page::Settings, Page::Updates, Page::Logs]
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Page::Home => "Start",
+            Page::Clips => "Klipy",
+            Page::Settings => "Ustawienia",
+            Page::Updates => "Aktualizacje",
+            Page::Logs => "Dziennik",
+        }
+    }
+
+    pub fn subtitle(self) -> &'static str {
+        match self {
+            Page::Home => "Stan bufora powtórki i szybkie akcje",
+            Page::Clips => "Zapisane klipy z ostatnich sesji",
+            Page::Settings => "Motyw, zasobnik i pliki aplikacji",
+            Page::Updates => "Wersja aplikacji i aktualizacje",
+            Page::Logs => "Ostatnie wpisy diagnostyczne",
+        }
+    }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Page::Home => "home",
+            Page::Clips => "clips",
+            Page::Settings => "settings",
+            Page::Updates => "updates",
+            Page::Logs => "logs",
+        }
+    }
+
+    pub fn from_key(text: &str) -> Option<Page> {
+        Page::all().into_iter().find(|page| page.key() == text)
+    }
+
+    pub fn icon(self) -> Icon {
+        match self {
+            Page::Home => Icon::Home,
+            Page::Clips => Icon::Clips,
+            Page::Settings => Icon::Settings,
+            Page::Updates => Icon::Updates,
+            Page::Logs => Icon::Logs,
+        }
+    }
+
+    /// Skrót klawiszowy `Ctrl+1`..`Ctrl+5`.
+    pub fn for_index(index: usize) -> Option<Page> {
+        Page::all().get(index).copied()
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Icon {
+    Home,
+    Clips,
+    Settings,
+    Updates,
+    Logs,
+    Minimize,
+    Maximize,
+    Restore,
+    Close,
+    Save,
+    Play,
+    Stop,
+    Refresh,
+    Folder,
+    File,
+    Download,
+    Check,
+    External,
+    Copy,
+    Trash,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Action {
+    ShowWindow,
+    Quit,
+    Nav(Page),
+    Minimize,
+    Maximize,
+    Close,
+    Save,
+    StartEngine,
+    StopEngine,
+    Refresh,
+    Theme(Mode),
+    CycleTheme,
+    ToggleMinimizeToTray,
+    ToggleCloseToTray,
+    ToggleStartMinimized,
+    ToggleAutoUpdate,
+    CheckUpdates,
+    DownloadUpdate,
+    InstallUpdate,
+    OpenRelease,
+    OpenLogFile,
+    OpenLogFolder,
+    OpenConfigFile,
+    OpenConfigFolder,
+    OpenClipsFolder,
+    OpenClip(usize),
+    RevealClip(usize),
+    RefreshLogs,
+    ClearLogs,
+    OpenEngineLog,
+}
+
+#[derive(Clone, Debug)]
+pub struct Hotspot {
+    pub rect: Rect,
+    pub action: Action,
+    pub enabled: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct Toast {
+    pub text: String,
+    pub kind: ToastKind,
+    pub until: u64,
+}
+
+#[derive(Clone, Debug)]
+pub enum UpdateUi {
+    Idle,
+    Checking,
+    UpToDate,
+    Available(Box<Release>),
+    Downloading {
+        done: u64,
+        total: Option<u64>,
+        release: Box<Release>,
+    },
+    Ready {
+        path: std::path::PathBuf,
+        release: Box<Release>,
+    },
+    Failed(String),
+}
+
+impl UpdateUi {
+    pub fn is_busy(&self) -> bool {
+        matches!(self, UpdateUi::Checking | UpdateUi::Downloading { .. })
+    }
+}
+
+pub struct Options {
+    /// Start bez pokazywania okna (autostart „cicho w tle”).
+    pub start_hidden: bool,
+    /// Tryb weryfikacji po buildzie: rysuje klatkę do pamięci i sprawdza UI.
+    pub selftest: bool,
+    /// Gdzie zapisać raport selftestu (CI czyta ten plik).
+    pub report: Option<std::path::PathBuf>,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Options {
+            start_hidden: false,
+            selftest: false,
+            report: None,
+        }
+    }
+}
+
+pub struct App {
+    pub hwnd: Hwnd,
+    pub settings: Settings,
+    pub palette: Palette,
+    pub fonts: Fonts,
+    pub scale: f32,
+    pub client: Rect,
+    pub normal_rect: Rect,
+    pub mouse: Point,
+    pub hotspots: Vec<Hotspot>,
+    pub hover: Vec<(Action, f32)>,
+    pub hovered: Option<Action>,
+    pub pressed: Option<Action>,
+    pub page: Page,
+    pub bus: Arc<Bus>,
+    pub snapshot: Snapshot,
+    pub provider: String,
+    pub logs: Vec<String>,
+    pub log_error: Option<String>,
+    pub log_scroll: f32,
+    pub scroll: f32,
+    pub update: UpdateUi,
+    pub update_checked: Option<String>,
+    pub toast: Option<Toast>,
+    pub tray: Tray,
+    pub anim_enabled: bool,
+    pub animating: bool,
+    pub last_tick: u64,
+    pub quitting: bool,
+    pub hidden: bool,
+    pub selftest: bool,
+    pub started: bool,
+}
+
+pub fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|delta| delta.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+pub fn now_secs() -> u64 {
+    now_ms() / 1000
+}
+
+/// Tekst ISO 8601 dla UI (UTC, bez zależności).
+pub fn time_text(unix_secs: u64) -> String {
+    crate::logging::timestamp(unix_secs)
+}
+
+pub fn human_bytes(bytes: u64) -> String {
+    const UNITS: [&str; 5] = ["B", "KiB", "MiB", "GiB", "TiB"];
+    let mut value = bytes as f64;
+    let mut unit = 0;
+    while value >= 1024.0 && unit + 1 < UNITS.len() {
+        value /= 1024.0;
+        unit += 1;
+    }
+    if unit == 0 {
+        format!("{bytes} B")
+    } else {
+        format!("{value:.1} {}", UNITS[unit])
+    }
+}
+
+pub fn human_ms(ms: u64) -> String {
+    let seconds = ms as f64 / 1000.0;
+    if seconds >= 60.0 {
+        format!("{:.0} min {:.0} s", (seconds / 60.0).floor(), seconds % 60.0)
+    } else {
+        format!("{seconds:.1} s")
+    }
+}
+
+impl App {
+    pub fn new(bus: Arc<Bus>, options: &Options) -> App {
+        let (settings, warnings) = Settings::load();
+        let mut app = App {
+            hwnd: ptr::null_mut(),
+            palette: theme::palette(settings.theme),
+            settings,
+            fonts: Fonts::create(1.0),
+            scale: 1.0,
+            client: Rect::new(0, 0, 1180, 760),
+            normal_rect: Rect::new(0, 0, 1180, 760),
+            mouse: Point::default(),
+            hotspots: Vec::new(),
+            hover: Vec::new(),
+            hovered: None,
+            pressed: None,
+            page: Page::Home,
+            bus,
+            snapshot: Snapshot::default(),
+            provider: String::new(),
+            logs: Vec::new(),
+            log_error: None,
+            log_scroll: 0.0,
+            scroll: 0.0,
+            update: UpdateUi::Idle,
+            update_checked: None,
+            toast: None,
+            tray: Tray::new(),
+            anim_enabled: win32::system_allows_animations(),
+            animating: false,
+            last_tick: now_ms(),
+            quitting: false,
+            hidden: false,
+            selftest: options.selftest,
+            started: false,
+        };
+        for warning in warnings {
+            app.set_toast(warning, ToastKind::Error);
+        }
+        app.page = Page::from_key(&app.settings.selected_page).unwrap_or(Page::Home);
+        app
+    }
+
+    // ------------------------------------------------------------- cykl życia
+
+    /// Wywoływane po `CreateWindowExW`, gdy okno i kontekst urządzenia istnieją.
+    pub fn attach(&mut self, hwnd: Hwnd, options: &Options) {
+        self.hwnd = hwnd;
+        self.scale = win32::dpi_scale(hwnd);
+        self.fonts.destroy();
+        self.fonts = Fonts::create(self.scale);
+
+        win32::apply_window_icon(hwnd);
+        let dark = !self.palette.light;
+        win32::set_dark_frame(hwnd, dark);
+        win32::set_border_color(hwnd, self.palette.border);
+
+        self.bus.attach(hwnd);
+        crate::logging::log_info(
+            "ui",
+            &format!(
+                "start aplikacji {} (motyw: {}, skala: {:.2})",
+                env!("CARGO_PKG_VERSION"),
+                self.settings.theme.as_str(),
+                self.scale
+            ),
+        );
+
+        // Ikona w zasobniku: dodawana od razu, żeby program działał w tle.
+        let icon = win32::app_icon(16);
+        if !self.tray.add(hwnd, "medal — bufor powtórki", icon) {
+            crate::logging::log_warn("ui", "nie udało się dodać ikony do zasobnika");
+        }
+
+        // Rozmiar i pozycja okna: zawsze widoczne na aktualnym monitorze.
+        let work = win32::work_area(hwnd);
+        let restored = self.settings.window.clamped(work);
+        self.normal_rect = restored.rect();
+        unsafe {
+            win32::SetWindowPos(
+                hwnd,
+                ptr::null_mut(),
+                restored.x,
+                restored.y,
+                restored.width,
+                restored.height,
+                win32::SWP_NOZORDER | win32::SWP_NOACTIVATE,
+            );
+        }
+        let mut client = Rect::default();
+        unsafe {
+            win32::GetClientRect(hwnd, &mut client);
+        }
+        self.client = client;
+
+        self.refresh_all();
+        if self.settings.auto_check_updates {
+            let due = self.settings.last_check_unix == 0
+                || now_secs().saturating_sub(self.settings.last_check_unix) > 24 * 3600;
+            if due {
+                self.request_update_check();
+            }
+        }
+
+        let show = !options.start_hidden && !self.settings.start_minimized && !options.selftest;
+        if show {
+            unsafe {
+                if restored.maximized {
+                    win32::ShowWindow(hwnd, win32::SW_SHOWMAXIMIZED);
+                } else {
+                    win32::ShowWindow(hwnd, win32::SW_SHOW);
+                }
+                win32::UpdateWindow(hwnd);
+                win32::SetForegroundWindow(hwnd);
+            }
+            self.hidden = false;
+        } else {
+            self.hidden = true;
+        }
+        self.started = true;
+    }
+
+    pub fn refresh_all(&mut self) {
+        task::refresh(&self.bus);
+        task::refresh_provider(&self.bus);
+        task::refresh_logs(&self.bus);
+    }
+
+    /// Pokazuje okno (z zasobnika) i przywraca poprzedni stan.
+    pub fn show_window(&mut self) {
+        if self.hwnd.is_null() {
+            return;
+        }
+        unsafe {
+            win32::ShowWindow(self.hwnd, win32::SW_RESTORE);
+            win32::SetForegroundWindow(self.hwnd);
+            win32::UpdateWindow(self.hwnd);
+        }
+        self.hidden = false;
+    }
+
+    pub fn hide_to_tray(&mut self) {
+        if self.hwnd.is_null() {
+            return;
+        }
+        unsafe {
+            win32::ShowWindow(self.hwnd, win32::SW_HIDE);
+        }
+        self.hidden = true;
+        crate::logging::log_info("ui", "okno ukryte w zasobniku");
+    }
+
+    /// Minimalizacja: do zasobnika albo klasycznie, zależnie od ustawień.
+    pub fn minimize(&mut self) {
+        if self.settings.minimize_to_tray {
+            self.hide_to_tray();
+        } else if !self.hwnd.is_null() {
+            unsafe {
+                win32::ShowWindow(self.hwnd, win32::SW_MINIMIZE);
+            }
+        }
+    }
+
+    /// Zamknięcie okna: ukrycie w zasobniku albo pełne wyjście.
+    pub fn close_or_hide(&mut self) {
+        if self.settings.close_to_tray && !self.quitting {
+            self.hide_to_tray();
+            self.set_toast(
+                "medal działa w tle — ikona w zasobniku obok zegara.",
+                ToastKind::Info,
+            );
+        } else {
+            self.quit();
+        }
+    }
+
+    pub fn quit(&mut self) {
+        self.quitting = true;
+        unsafe {
+            if !self.hwnd.is_null() {
+                win32::DestroyWindow(self.hwnd);
+            }
+        }
+    }
+
+    pub fn set_toast(&mut self, text: impl Into<String>, kind: ToastKind) {
+        let text = text.into();
+        match kind {
+            ToastKind::Error => crate::logging::log_error("ui", &text),
+            ToastKind::Success => crate::logging::log_info("ui", &text),
+            ToastKind::Info => crate::logging::log_info("ui", &text),
+        }
+        self.toast = Some(Toast {
+            text,
+            kind,
+            until: now_secs() + 6,
+        });
+        self.invalidate();
+    }
+
+    pub fn invalidate(&self) {
+        if !self.hwnd.is_null() {
+            unsafe {
+                win32::InvalidateRect(self.hwnd, ptr::null(), 0);
+            }
+        }
+    }
+
+    pub fn set_page(&mut self, page: Page) {
+        if self.page == page {
+            return;
+        }
+        self.page = page;
+        self.settings.selected_page = page.key().to_string();
+        self.scroll = 0.0;
+        self.pressed = None;
+        self.hovered = None;
+        if page == Page::Logs {
+            task::refresh_logs(&self.bus);
+        }
+        if page == Page::Clips || page == Page::Home {
+            task::refresh(&self.bus);
+        }
+        self.invalidate();
+    }
+
+    pub fn request_update_check(&mut self) {
+        if self.update.is_busy() {
+            return;
+        }
+        self.update = UpdateUi::Checking;
+        self.settings.last_check_unix = now_secs();
+        self.save_settings();
+        task::check_updates(&self.bus, self.settings.update_source.clone());
+        self.invalidate();
+    }
+
+    pub fn save_settings(&mut self) {
+        if let Err(error) = self.settings.save() {
+            crate::logging::log_error("settings", &error);
+            self.set_toast(format!("Nie udało się zapisać ustawień: {error}"), ToastKind::Error);
+        }
+    }
+
+    // ------------------------------------------------------------ dyspozycje
+
+    pub fn dispatch(&mut self, action: Action) {
+        match action {
+            Action::ShowWindow => self.show_window(),
+            Action::Quit => self.quit(),
+            Action::Nav(page) => self.set_page(page),
+            Action::Minimize => self.minimize(),
+            Action::Maximize => {
+                if !self.hwnd.is_null() {
+                    unsafe {
+                        let cmd = if win32::IsZoomed(self.hwnd) != 0 {
+                            win32::SC_RESTORE
+                        } else {
+                            win32::SC_MAXIMIZE
+                        };
+                        win32::SendMessageW(self.hwnd, win32::WM_SYSCOMMAND, cmd, 0);
+                    }
+                }
+            }
+            Action::Close => self.close_or_hide(),
+            Action::Save => {
+                if !self.snapshot.running {
+                    self.set_toast(
+                        "Bufor nie działa — najpierw uruchom go przyciskiem „Uruchom bufor”.",
+                        ToastKind::Error,
+                    );
+                } else {
+                    task::save_clip(&self.bus);
+                    self.set_toast("Zapisuję klip…", ToastKind::Info);
+                }
+            }
+            Action::StartEngine => {
+                task::start_engine(&self.bus);
+                self.set_toast("Uruchamiam bufor powtórki…", ToastKind::Info);
+            }
+            Action::StopEngine => {
+                task::stop_engine(&self.bus);
+                self.set_toast("Zatrzymuję bufor…", ToastKind::Info);
+            }
+            Action::Refresh => {
+                self.refresh_all();
+                self.set_toast("Odświeżam stan…", ToastKind::Info);
+            }
+            Action::Theme(mode) => self.apply_theme(mode),
+            Action::CycleTheme => {
+                let next = self.settings.theme.next();
+                self.apply_theme(next);
+            }
+            Action::ToggleMinimizeToTray => {
+                self.settings.minimize_to_tray = !self.settings.minimize_to_tray;
+                self.save_settings();
+                self.invalidate();
+            }
+            Action::ToggleCloseToTray => {
+                self.settings.close_to_tray = !self.settings.close_to_tray;
+                self.save_settings();
+                self.invalidate();
+            }
+            Action::ToggleStartMinimized => {
+                self.settings.start_minimized = !self.settings.start_minimized;
+                self.save_settings();
+                self.invalidate();
+            }
+            Action::ToggleAutoUpdate => {
+                self.settings.auto_check_updates = !self.settings.auto_check_updates;
+                self.save_settings();
+                self.invalidate();
+            }
+            Action::CheckUpdates => self.request_update_check(),
+            Action::DownloadUpdate => {
+                if let UpdateUi::Available(release) = &self.update {
+                    let release = release.clone();
+                    self.update = UpdateUi::Downloading {
+                        done: 0,
+                        total: release.size,
+                        release: release.clone(),
+                    };
+                    task::download_update(&self.bus, *release);
+                    self.invalidate();
+                }
+            }
+            Action::InstallUpdate => {
+                if let UpdateUi::Ready { path, .. } = &self.update {
+                    let path = path.clone();
+                    match task::run_installer(&path) {
+                        Ok(()) => {
+                            crate::logging::log_info("update", "uruchomiono instalator");
+                            self.set_toast(
+                                "Instalator uruchomiony — zamykam medal, żeby podmienić pliki.",
+                                ToastKind::Success,
+                            );
+                            self.quit();
+                        }
+                        Err(error) => self.set_toast(error, ToastKind::Error),
+                    }
+                }
+            }
+            Action::OpenRelease => {
+                let url = match &self.update {
+                    UpdateUi::Available(release) => release.page_url.clone(),
+                    UpdateUi::Downloading { release, .. } => release.page_url.clone(),
+                    UpdateUi::Ready { release, .. } => release.page_url.clone(),
+                    _ => None,
+                };
+                if let Some(url) = url {
+                    win32::open_url(&url);
+                }
+            }
+            Action::OpenLogFile => {
+                let path = paths::log_file();
+                if path.exists() {
+                    win32::open_path(&path);
+                } else {
+                    self.set_toast("Plik logu jest jeszcze pusty.", ToastKind::Info);
+                }
+            }
+            Action::OpenLogFolder => {
+                let dir = paths::logs_dir();
+                let _ = std::fs::create_dir_all(&dir);
+                win32::open_path(&dir);
+            }
+            Action::OpenEngineLog => {
+                let path = paths::logs_dir().join("medal-engine.log");
+                if path.exists() {
+                    win32::open_path(&path);
+                } else {
+                    self.set_toast("Silnik nie zapisał jeszcze logu.", ToastKind::Info);
+                }
+            }
+            Action::OpenConfigFile => {
+                let path = paths::settings_file();
+                if !path.exists() {
+                    self.save_settings();
+                }
+                win32::open_path(&path);
+            }
+            Action::OpenConfigFolder => {
+                let dir = paths::config_dir();
+                let _ = std::fs::create_dir_all(&dir);
+                win32::open_path(&dir);
+            }
+            Action::OpenClipsFolder => {
+                let dir = self.snapshot.output_dir.clone();
+                let _ = std::fs::create_dir_all(&dir);
+                win32::open_path(&dir);
+            }
+            Action::OpenClip(index) => {
+                if let Some(clip) = self.snapshot.clips.get(index) {
+                    let path = clip.path.clone();
+                    if path.exists() {
+                        win32::open_path(&path);
+                    } else {
+                        self.set_toast("Ten klip już nie istnieje.", ToastKind::Error);
+                    }
+                }
+            }
+            Action::RevealClip(index) => {
+                if let Some(clip) = self.snapshot.clips.get(index) {
+                    let dir = clip
+                        .path
+                        .parent()
+                        .map(|parent| parent.to_path_buf())
+                        .unwrap_or_else(|| self.snapshot.output_dir.clone());
+                    win32::open_path(&dir);
+                }
+            }
+            Action::RefreshLogs => {
+                task::refresh_logs(&self.bus);
+                self.set_toast("Odświeżam dziennik…", ToastKind::Info);
+            }
+            Action::ClearLogs => match crate::logging::logger().rotate_now() {
+                Ok(()) => {
+                    self.logs.clear();
+                    self.set_toast("Dziennik zarchiwizowany jako .1.log.", ToastKind::Success);
+                    task::refresh_logs(&self.bus);
+                }
+                Err(error) => self.set_toast(format!("Nie udało się wyczyścić logu: {error}"), ToastKind::Error),
+            },
+        }
+    }
+
+    pub fn apply_theme(&mut self, mode: Mode) {
+        if self.settings.theme == mode {
+            return;
+        }
+        self.settings.theme = mode;
+        self.save_settings();
+        self.palette = theme::palette(mode);
+        if !self.hwnd.is_null() {
+            win32::set_dark_frame(self.hwnd, !self.palette.light);
+            win32::set_border_color(self.hwnd, self.palette.border);
+        }
+        crate::logging::log_info("ui", &format!("motyw: {}", mode.as_str()));
+        self.invalidate();
+    }
+
+    /// System zmienił motyw (Windows 10/11) — aktualizujemy, gdy tryb = systemowy.
+    pub fn on_system_theme_changed(&mut self) {
+        if self.settings.theme == Mode::System {
+            self.palette = theme::palette(Mode::System);
+            if !self.hwnd.is_null() {
+                win32::set_dark_frame(self.hwnd, !self.palette.light);
+                win32::set_border_color(self.hwnd, self.palette.border);
+            }
+            self.invalidate();
+        }
+    }
+
+    // ------------------------------------------------------------- zdarzenia
+
+    pub fn handle_events(&mut self) {
+        let events = self.bus.drain();
+        if events.is_empty() {
+            return;
+        }
+        for event in events {
+            self.apply_event(event);
+        }
+        self.invalidate();
+    }
+
+    fn apply_event(&mut self, event: Event) {
+        match event {
+            Event::Snapshot(snapshot) => {
+                let was_running = self.snapshot.running;
+                self.snapshot = *snapshot;
+                if was_running != self.snapshot.running {
+                    crate::logging::log_info(
+                        "engine",
+                        if self.snapshot.running {
+                            "bufor działa"
+                        } else {
+                            "bufor zatrzymany"
+                        },
+                    );
+                }
+                if let Some(error) = &self.snapshot.config_error {
+                    self.set_toast(format!("Konfiguracja: {error}"), ToastKind::Error);
+                }
+            }
+            Event::Provider(text) => self.provider = text,
+            Event::Saved(Ok(saved)) => {
+                self.set_toast(
+                    format!(
+                        "Klip zapisany: {} ({}, {:.1} s, {} ms)",
+                        saved
+                            .path
+                            .file_name()
+                            .map(|name| name.to_string_lossy().into_owned())
+                            .unwrap_or_else(|| saved.title.clone()),
+                        human_bytes(saved.bytes),
+                        saved.seconds,
+                        saved.elapsed_ms
+                    ),
+                    ToastKind::Success,
+                );
+                task::refresh(&self.bus);
+            }
+            Event::Saved(Err(error)) => self.set_toast(error, ToastKind::Error),
+            Event::Control(Ok(message)) => {
+                self.set_toast(message, ToastKind::Success);
+                task::refresh(&self.bus);
+            }
+            Event::Control(Err(error)) => self.set_toast(error, ToastKind::Error),
+            Event::Update(Ok(CheckOutcome::UpToDate)) => {
+                self.update = UpdateUi::UpToDate;
+                self.update_checked = Some(time_text(now_secs()));
+                self.set_toast("Masz najnowszą wersję.", ToastKind::Success);
+            }
+            Event::Update(Ok(CheckOutcome::Newer(release))) => {
+                self.set_toast(
+                    format!("Dostępna nowa wersja: {}.", release.version),
+                    ToastKind::Info,
+                );
+                self.update = UpdateUi::Available(Box::new(release));
+                self.update_checked = Some(time_text(now_secs()));
+            }
+            Event::Update(Err(error)) => {
+                self.update = UpdateUi::Failed(error.message());
+                self.update_checked = Some(time_text(now_secs()));
+            }
+            Event::Progress { done, total } => {
+                if let UpdateUi::Downloading {
+                    done: current,
+                    total: known,
+                    release,
+                } = &mut self.update
+                {
+                    *current = done;
+                    if total.is_some() {
+                        *known = total;
+                    }
+                    let _ = release;
+                }
+            }
+            Event::Downloaded(Ok((path, release))) => {
+                self.set_toast(
+                    format!("Pobrano aktualizację {}.", release.version),
+                    ToastKind::Success,
+                );
+                self.update = UpdateUi::Ready {
+                    path,
+                    release: Box::new(release),
+                };
+            }
+            Event::Downloaded(Err(error)) => {
+                self.update = UpdateUi::Failed(error.message());
+            }
+            Event::Logs(lines, error) => {
+                self.logs = lines;
+                self.log_error = error;
+            }
+            Event::Toast(text, kind) => self.set_toast(text, kind),
+        }
+    }
+
+    // --------------------------------------------------------------- animacje
+
+    pub fn tick(&mut self) {
+        let now = now_ms();
+        let delta = now.saturating_sub(self.last_tick).min(200) as f32 / 1000.0;
+        self.last_tick = now;
+        let target = self.action_under_mouse();
+        let mut busy = false;
+
+        // Wygaszanie podświetleń: 120 ms na zmianę stanu.
+        let step = if self.anim_enabled && delta > 0.0 {
+            delta / 0.12
+        } else {
+            1.0
+        };
+        for (action, value) in self.hover.iter_mut() {
+            let goal = if Some(action.clone()) == target { 1.0 } else { 0.0 };
+            if (*value - goal).abs() > 0.001 {
+                if *value < goal {
+                    *value = (*value + step).min(goal);
+                } else {
+                    *value = (*value - step).max(goal);
+                }
+                busy = true;
+            } else if *value != goal {
+                *value = goal;
+            }
+        }
+        if let Some(toast) = &self.toast {
+            if now_secs() >= toast.until {
+                self.toast = None;
+                busy = true;
+            }
+        }
+        if busy {
+            self.invalidate();
+        }
+        self.animating = busy;
+        if !busy && !self.hwnd.is_null() {
+            unsafe {
+                win32::KillTimer(self.hwnd, TIMER_ANIM);
+            }
+        }
+    }
+
+    pub fn start_anim_timer(&mut self) {
+        if self.hwnd.is_null() {
+            return;
+        }
+        unsafe {
+            win32::SetTimer(self.hwnd, TIMER_ANIM, 16, ptr::null());
+            win32::SetTimer(self.hwnd, TIMER_CLOCK, 1000, ptr::null());
+        }
+    }
+
+    pub fn on_timer(&mut self, id: usize) {
+        match id {
+            TIMER_ANIM => self.tick(),
+            TIMER_CLOCK => {
+                if let Some(toast) = &self.toast {
+                    if now_secs() >= toast.until {
+                        self.toast = None;
+                        self.invalidate();
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    // ------------------------------------------------------------------ okno
+
+    pub fn on_size(&mut self) {
+        if self.hwnd.is_null() {
+            return;
+        }
+        unsafe {
+            let mut client = Rect::default();
+            win32::GetClientRect(self.hwnd, &mut client);
+            if client.width() != self.client.width() || client.height() != self.client.height() {
+                self.client = client;
+                self.invalidate();
+            }
+            if win32::IsZoomed(self.hwnd) == 0 && win32::IsIconic(self.hwnd) == 0 {
+                let mut window = Rect::default();
+                win32::GetWindowRect(self.hwnd, &mut window);
+                if window.width() > 200 && window.height() > 200 {
+                    self.normal_rect = window;
+                }
+            }
+        }
+    }
+
+    pub fn on_dpi_changed(&mut self, suggested: Option<Rect>) {
+        if self.hwnd.is_null() {
+            return;
+        }
+        self.scale = win32::dpi_scale(self.hwnd);
+        self.fonts.destroy();
+        self.fonts = Fonts::create(self.scale);
+        if let Some(rect) = suggested {
+            unsafe {
+                win32::SetWindowPos(
+                    self.hwnd,
+                    ptr::null_mut(),
+                    rect.left,
+                    rect.top,
+                    rect.width(),
+                    rect.height(),
+                    win32::SWP_NOZORDER | win32::SWP_NOACTIVATE,
+                );
+            }
+        }
+        crate::logging::log_info("ui", &format!("skala DPI: {:.2}", self.scale));
+        self.invalidate();
+    }
+
+    /// Minimalny rozmiar okna — poniżej nie da się sensownie ułożyć treści.
+    pub fn on_min_max_info(&mut self, info: &mut win32::MinMaxInfo) {
+        let width = (760.0 * self.scale) as i32;
+        let height = (520.0 * self.scale) as i32;
+        info.min_track = Point { x: width, y: height };
+    }
+
+    pub fn persist_window_state(&mut self) {
+        if self.hwnd.is_null() {
+            return;
+        }
+        let maximized = unsafe { win32::IsZoomed(self.hwnd) != 0 };
+        let mut rect = self.normal_rect;
+        if !maximized {
+            let mut window = Rect::default();
+            unsafe {
+                if win32::GetWindowRect(self.hwnd, &mut window) != 0 && window.width() > 200 {
+                    rect = window;
+                }
+            }
+        }
+        self.settings.window.x = rect.left;
+        self.settings.window.y = rect.top;
+        self.settings.window.width = rect.width().max(760);
+        self.settings.window.height = rect.height().max(520);
+        self.settings.window.maximized = maximized;
+        self.save_settings();
+    }
+
+    /// Sprzątanie przy zamknięciu okna: zasobnik, ustawienia, czcionki.
+    pub fn on_destroy(&mut self) {
+        self.persist_window_state();
+        if !self.hwnd.is_null() {
+            self.tray.remove(self.hwnd);
+            unsafe {
+                win32::KillTimer(self.hwnd, TIMER_ANIM);
+                win32::KillTimer(self.hwnd, TIMER_CLOCK);
+            }
+        }
+        self.bus.detach();
+        self.fonts.destroy();
+        crate::logging::log_info("ui", "koniec aplikacji");
+        unsafe {
+            win32::PostQuitMessage(0);
+        }
+    }
+}
+
+/// Rysowanie jednej klatki do dowolnego kontekstu (WM_PAINT i selftest).
+impl App {
+    pub fn render(&mut self, hdc: Hdc, rect: Rect) {
+        self.client = rect;
+        let palette = self.palette;
+        let scale = self.scale;
+        let mut painter = Painter::new(hdc, scale, palette);
+        painter.fill(rect, palette.window);
+        self.hotspots.clear();
+        self.draw_titlebar(&mut painter, rect);
+        self.draw_sidebar(&mut painter, rect);
+        let content = self.content_rect(rect);
+        self.draw_page(&mut painter, content);
+        self.draw_status_bar(&mut painter, rect);
+        painter.destroy();
+    }
+
+    pub fn content_rect(&self, rect: Rect) -> Rect {
+        let titlebar = self.px(40);
+        let sidebar = self.px(216);
+        Rect::new(
+            sidebar,
+            titlebar,
+            rect.right,
+            rect.bottom,
+        )
+    }
+
+    pub fn page_area(&self, content: Rect) -> Rect {
+        let pad = self.px(28);
+        let status = self.px(34);
+        Rect::new(
+            content.left + pad,
+            content.top + pad,
+            content.right - pad,
+            content.bottom - status,
+        )
+    }
+}
+
+// ------------------------------------------------------- obsługa komunikatów
+
+impl App {
+    /// Obsługa komunikatu okna. `None` = oddaj sprawę do `DefWindowProc`.
+    pub fn handle_message(&mut self, msg: u32, wparam: Wparam, lparam: Lparam) -> Option<Lresult> {
+        match msg {
+            win32::WM_NCCALCSIZE => Some(self.on_nc_calc_size(wparam, lparam)),
+            win32::WM_NCHITTEST => Some(self.on_hit_test(lparam)),
+            win32::WM_NCACTIVATE => Some(1),
+            win32::WM_NCPAINT => Some(0),
+            win32::WM_ERASEBKGND => Some(1),
+            win32::WM_PAINT => {
+                self.on_paint();
+                Some(0)
+            }
+            win32::WM_SIZE | win32::WM_MOVE => {
+                self.on_size();
+                Some(0)
+            }
+            win32::WM_GETMINMAXINFO => {
+                unsafe {
+                    let info = &mut *(lparam as *mut win32::MinMaxInfo);
+                    self.on_min_max_info(info);
+                }
+                Some(0)
+            }
+            win32::WM_DPICHANGED => {
+                let suggested = unsafe {
+                    let rect = &*(lparam as *const Rect);
+                    Some(*rect)
+                };
+                self.on_dpi_changed(suggested);
+                Some(0)
+            }
+            win32::WM_MOUSEMOVE => {
+                self.on_mouse_move(lparam);
+                Some(0)
+            }
+            win32::WM_MOUSELEAVE => {
+                self.hovered = None;
+                self.invalidate();
+                Some(0)
+            }
+            win32::WM_LBUTTONDOWN => {
+                self.on_left_down(lparam);
+                Some(0)
+            }
+            win32::WM_LBUTTONUP => {
+                self.on_left_up(lparam);
+                Some(0)
+            }
+            win32::WM_MOUSEWHEEL => {
+                self.on_wheel(wparam);
+                Some(0)
+            }
+            win32::WM_KEYDOWN => {
+                self.on_key(wparam);
+                Some(0)
+            }
+            win32::WM_TIMER => {
+                self.on_timer(wparam);
+                Some(0)
+            }
+            win32::WM_SETTINGCHANGE => {
+                self.on_system_theme_changed();
+                Some(0)
+            }
+            win32::WM_SYSCOMMAND => {
+                let command = wparam & 0xFFF0;
+                if command == win32::SC_CLOSE {
+                    self.close_or_hide();
+                    Some(0)
+                } else if command == win32::SC_MINIMIZE && self.settings.minimize_to_tray {
+                    self.minimize();
+                    Some(0)
+                } else {
+                    None
+                }
+            }
+            win32::WM_CLOSE => {
+                self.close_or_hide();
+                Some(0)
+            }
+            win32::WM_DESTROY => {
+                self.on_destroy();
+                Some(0)
+            }
+            TRAY_MESSAGE => {
+                self.on_tray_message(lparam);
+                Some(0)
+            }
+            task::WM_APP_EVENT => {
+                self.handle_events();
+                Some(0)
+            }
+            _ => None,
+        }
+    }
+
+    /// Klient zajmuje całe okno; przy maksymalizacji dokładnie obszar roboczy.
+    fn on_nc_calc_size(&mut self, wparam: Wparam, lparam: Lparam) -> Lresult {
+        if wparam == 0 {
+            unsafe {
+                return win32::DefWindowProcW(self.hwnd, win32::WM_NCCALCSIZE, wparam, lparam);
+            }
+        }
+        if unsafe { win32::IsZoomed(self.hwnd) } != 0 && !self.hwnd.is_null() {
+            let work = win32::work_area(self.hwnd);
+            unsafe {
+                *(lparam as *mut Rect) = work;
+            }
+        }
+        0
+    }
+
+    fn on_hit_test(&mut self, lparam: Lparam) -> Lresult {
+        let mut point = Point {
+            x: win32::signed_low_word(lparam),
+            y: win32::signed_high_word(lparam),
+        };
+        unsafe {
+            win32::ScreenToClient(self.hwnd, &mut point);
+        }
+        let maximized = unsafe { win32::IsZoomed(self.hwnd) } != 0;
+        let border = self.px(6);
+        if !maximized {
+            let client = self.client;
+            let left = point.x < border;
+            let right = point.x >= client.right - border;
+            let top = point.y < border;
+            let bottom = point.y >= client.bottom - border;
+            if top && left {
+                return win32::HTTOPLEFT as Lresult;
+            }
+            if top && right {
+                return win32::HTTOPRIGHT as Lresult;
+            }
+            if bottom && left {
+                return win32::HTBOTTOMLEFT as Lresult;
+            }
+            if bottom && right {
+                return win32::HTBOTTOMRIGHT as Lresult;
+            }
+            if left {
+                return win32::HTLEFT as Lresult;
+            }
+            if right {
+                return win32::HTRIGHT as Lresult;
+            }
+            if top {
+                return win32::HTTOP as Lresult;
+            }
+            if bottom {
+                return win32::HTBOTTOM as Lresult;
+            }
+        }
+        // Przyciski i inne elementy klikalne są „klientem”.
+        if self.action_at(point).is_some() {
+            return win32::HTCLIENT as Lresult;
+        }
+        if point.y < self.px(40) {
+            return win32::HTCAPTION as Lresult;
+        }
+        win32::HTCLIENT as Lresult
+    }
+
+    fn on_paint(&mut self) {
+        unsafe {
+            let mut paint: win32::PaintStruct = std::mem::zeroed();
+            let hdc = win32::BeginPaint(self.hwnd, &mut paint);
+            if !hdc.is_null() {
+                let mut client = Rect::default();
+                win32::GetClientRect(self.hwnd, &mut client);
+                self.render(hdc, client);
+            }
+            win32::EndPaint(self.hwnd, &paint);
+        }
+    }
+
+    fn on_mouse_move(&mut self, lparam: Lparam) {
+        let point = Point {
+            x: win32::signed_low_word(lparam),
+            y: win32::signed_high_word(lparam),
+        };
+        self.mouse = point;
+        let previous = self.hovered.clone();
+        self.hovered = self.action_at(point);
+        if self.hovered.is_some() {
+            win32::set_cursor(win32::IDC_HAND);
+        } else {
+            win32::set_cursor(win32::IDC_ARROW);
+        }
+        unsafe {
+            let mut track = win32::TrackMouseEventData {
+                size: std::mem::size_of::<win32::TrackMouseEventData>() as u32,
+                flags: win32::TME_LEAVE,
+                track: self.hwnd,
+                hover_time: 0,
+            };
+            win32::TrackMouseEvent(&mut track);
+        }
+        if previous != self.hovered {
+            self.start_anim_timer();
+            self.invalidate();
+        }
+    }
+
+    fn on_left_down(&mut self, lparam: Lparam) {
+        let point = Point {
+            x: win32::signed_low_word(lparam),
+            y: win32::signed_high_word(lparam),
+        };
+        self.pressed = self.action_at(point);
+        if self.pressed.is_some() {
+            unsafe {
+                win32::SetCapture(self.hwnd);
+            }
+        }
+        self.invalidate();
+    }
+
+    fn on_left_up(&mut self, lparam: Lparam) {
+        let point = Point {
+            x: win32::signed_low_word(lparam),
+            y: win32::signed_high_word(lparam),
+        };
+        let released = self.action_at(point);
+        let pressed = self.pressed.take();
+        unsafe {
+            win32::ReleaseCapture();
+        }
+        if let (Some(pressed), Some(released)) = (pressed, released) {
+            if pressed == released {
+                self.dispatch(pressed);
+            }
+        }
+        self.invalidate();
+    }
+
+    fn on_wheel(&mut self, wparam: Wparam) {
+        let delta = win32::signed_high_word(wparam as Lparam) as f32 / 120.0;
+        if delta == 0.0 {
+            return;
+        }
+        match self.page {
+            Page::Clips => self.scroll = (self.scroll - delta * 48.0).max(0.0),
+            Page::Logs => self.log_scroll = (self.log_scroll - delta * 48.0).max(0.0),
+            _ => return,
+        }
+        self.invalidate();
+    }
+
+    fn on_key(&mut self, wparam: Wparam) {
+        let key = wparam as i32;
+        let control = win32::is_key_down(win32::VK_CONTROL);
+        // Skróty nie przechwytują pisania: aplikacja nie ma pól tekstowych,
+        // a wszystkie kombinacje wymagają Ctrl lub klawisza funkcyjnego.
+        if control {
+            match key {
+                win32::VK_OEM_COMMA => self.set_page(Page::Settings),
+                0x31..=0x35 => {
+                    if let Some(page) = Page::for_index((key - 0x31) as usize) {
+                        self.set_page(page);
+                    }
+                }
+                0x53 => self.dispatch(Action::Save),
+                0x52 => self.dispatch(Action::Refresh),
+                0x57 | 0x51 => self.dispatch(Action::Close),
+                0x4C => self.set_page(Page::Logs),
+                0x4D => self.dispatch(Action::Minimize),
+                0x55 => {
+                    self.set_page(Page::Updates);
+                    self.dispatch(Action::CheckUpdates);
+                }
+                _ => {}
+            }
+            return;
+        }
+        match key {
+            win32::VK_F5 => self.dispatch(Action::Refresh),
+            win32::VK_F8 => self.dispatch(Action::Save),
+            win32::VK_ESCAPE => {
+                if self.settings.close_to_tray {
+                    self.hide_to_tray();
+                } else {
+                    self.close_or_hide();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn on_tray_message(&mut self, lparam: Lparam) {
+        let mouse = lparam as u32 & 0xFFFF;
+        match mouse {
+            win32::WM_LBUTTONUP | win32::WM_LBUTTONDBLCLK => self.show_window(),
+            win32::WM_RBUTTONUP | 0x007B => {
+                if let Some(action) = self.tray.popup(self.hwnd, self.snapshot.running) {
+                    self.dispatch(action);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    // --------------------------------------------------------- weryfikacja UI
+
+    /// Test po buildzie: rysuje każdą stronę do pamięci i sprawdza elementy.
+    pub fn selftest_run(&mut self) -> Result<String, String> {
+        let mut report = Vec::new();
+        unsafe {
+            let screen = win32::GetDC(ptr::null_mut());
+            if screen.is_null() {
+                return Err("brak kontekstu urządzenia ekranu".to_string());
+            }
+            let dc = win32::CreateCompatibleDC(screen);
+            let width = 1180;
+            let height = 760;
+            let bitmap = win32::CreateCompatibleBitmap(screen, width, height);
+            if dc.is_null() || bitmap.is_null() {
+                if !dc.is_null() {
+                    win32::DeleteDC(dc);
+                }
+                win32::ReleaseDC(ptr::null_mut(), screen);
+                return Err("nie udało się utworzyć bufora rysowania".to_string());
+            }
+            let old_bitmap = win32::SelectObject(dc, bitmap as win32::Hgdiobj);
+            let rect = Rect::new(0, 0, width, height);
+            let white = win32::CreateSolidBrush(win32::rgb(255, 255, 255));
+            let old_brush = win32::SelectObject(dc, white as win32::Hgdiobj);
+            win32::PatBlt(dc, 0, 0, width, height, 0x00F0_0021);
+            win32::SelectObject(dc, old_brush);
+            win32::DeleteObject(white as win32::Hgdiobj);
+
+            for page in Page::all() {
+                self.page = page;
+                self.render(dc, rect);
+                let mut painted = 0;
+                let mut y = 5;
+                while y < height {
+                    let mut x = 5;
+                    while x < width {
+                        if win32::GetPixel(dc, x, y) != 0x00FF_FFFF {
+                            painted += 1;
+                        }
+                        x += 23;
+                    }
+                    y += 17;
+                }
+                if painted < 200 {
+                    win32::SelectObject(dc, old_bitmap);
+                    win32::DeleteObject(bitmap as win32::Hgdiobj);
+                    win32::DeleteDC(dc);
+                    win32::ReleaseDC(ptr::null_mut(), screen);
+                    return Err(format!(
+                        "strona „{}” nie została narysowana ({} próbek)",
+                        page.title(),
+                        painted
+                    ));
+                }
+                if !self
+                    .hotspots
+                    .iter()
+                    .any(|spot| matches!(spot.action, Action::Nav(_)))
+                {
+                    return Err(format!("strona „{}” bez nawigacji", page.title()));
+                }
+                report.push(format!("{}: {} px, {} akcji", page.title(), painted, self.hotspots.len()));
+            }
+
+            self.page = Page::Home;
+            self.render(dc, rect);
+            for expected in [Action::Minimize, Action::Maximize, Action::Close, Action::Save] {
+                if !self.hotspots.iter().any(|spot| spot.action == expected) {
+                    return Err(format!("brak elementu {expected:?} na stronie startowej"));
+                }
+            }
+
+            win32::SelectObject(dc, old_bitmap);
+            win32::DeleteObject(bitmap as win32::Hgdiobj);
+            win32::DeleteDC(dc);
+            win32::ReleaseDC(ptr::null_mut(), screen);
+        }
+
+        // Brak ikony (np. sesja bez Eksploratora Windows) to ostrzeżenie, nie błąd:
+        // aplikacja dalej działa, a użytkownik może dodać ją po zalogowaniu.
+        let tray_state = if self.tray.added { "tak" } else { "nie (brak Eksploratora?)" };
+        crate::logging::log_info("selftest", &report.join("; "));
+        let log_path = paths::log_file();
+        if !log_path.exists() {
+            return Err(format!("brak pliku logu {}", log_path.display()));
+        }
+        if !self.tray.added {
+            crate::logging::log_warn("selftest", "ikona w zasobniku niedostępna w tej sesji");
+        }
+        Ok(format!(
+            "OK; {}; zasobnik: {}; log: {}",
+            report.join("; "),
+            tray_state,
+            log_path.display()
+        ))
+    }
+}
+
+// ------------------------------------------------------------- pętla i start
+
+unsafe extern "system" fn wnd_proc(
+    hwnd: Hwnd,
+    msg: u32,
+    wparam: Wparam,
+    lparam: Lparam,
+) -> Lresult {
+    if msg == win32::WM_NCCREATE {
+        let create = &*(lparam as *const win32::CreateStruct);
+        if !create.create_params.is_null() {
+            let app = &mut *(create.create_params as *mut App);
+            app.hwnd = hwnd;
+            win32::SetWindowLongPtrW(hwnd, win32::GWLP_USERDATA, create.create_params as isize);
+        }
+        return win32::DefWindowProcW(hwnd, msg, wparam, lparam);
+    }
+    let data = win32::GetWindowLongPtrW(hwnd, win32::GWLP_USERDATA);
+    if data != 0 {
+        let app = &mut *(data as *mut App);
+        if let Some(result) = app.handle_message(msg, wparam, lparam) {
+            return result;
+        }
+    }
+    win32::DefWindowProcW(hwnd, msg, wparam, lparam)
+}
+
+unsafe fn message_loop() -> i32 {
+    let mut msg: win32::Msg = std::mem::zeroed();
+    loop {
+        let result = win32::GetMessageW(&mut msg, ptr::null_mut(), 0, 0);
+        if result <= 0 {
+            return result;
+        }
+        win32::TranslateMessage(&msg);
+        win32::DispatchMessageW(&msg);
+    }
+}
+
+/// Uruchamia aplikację okienkową i zwraca kod wyjścia procesu.
+pub fn run(options: Options) -> i32 {
+    unsafe {
+        let instance = win32::instance();
+        let class = win32::wide(CLASS_NAME);
+        let window_class = win32::WndClassExW {
+            size: std::mem::size_of::<win32::WndClassExW>() as u32,
+            style: win32::CS_DBLCLKS | win32::CS_HREDRAW | win32::CS_VREDRAW,
+            wnd_proc,
+            cls_extra: 0,
+            wnd_extra: 0,
+            instance,
+            icon: win32::app_icon(32),
+            cursor: win32::LoadCursorW(ptr::null_mut(), win32::IDC_ARROW as *const u16),
+            background: ptr::null_mut(),
+            menu_name: ptr::null(),
+            class_name: class.as_ptr(),
+            icon_small: win32::app_icon(16),
+        };
+        if win32::RegisterClassExW(&window_class) == 0 {
+            let error = std::io::Error::last_os_error();
+            // 1410 = klasa już zarejestrowana (np. drugie okno w tym procesie).
+            if error.raw_os_error() != Some(1410) {
+                crate::logging::log_error(
+                    "ui",
+                    &format!("RegisterClassExW nie powiodło się: {error}"),
+                );
+                return 1;
+            }
+        }
+
+        let bus = Bus::new();
+        let app = Box::new(App::new(Arc::clone(&bus), &options));
+        let raw = Box::into_raw(app);
+        let title = win32::wide("medal");
+        let style = win32::WS_POPUP
+            | win32::WS_THICKFRAME
+            | win32::WS_MINIMIZEBOX
+            | win32::WS_MAXIMIZEBOX
+            | win32::WS_CLIPCHILDREN;
+        let hwnd = win32::CreateWindowExW(
+            win32::WS_EX_APPWINDOW,
+            class.as_ptr(),
+            title.as_ptr(),
+            style,
+            120,
+            80,
+            1180,
+            760,
+            ptr::null_mut(),
+            ptr::null_mut(),
+            instance,
+            raw as *mut std::ffi::c_void,
+        );
+        if hwnd.is_null() {
+            let error = std::io::Error::last_os_error();
+            crate::logging::log_error("ui", &format!("CreateWindowExW nie powiodło się: {error}"));
+            drop(Box::from_raw(raw));
+            return 1;
+        }
+        win32::SetWindowLongPtrW(hwnd, win32::GWLP_USERDATA, raw as isize);
+        {
+            let app = &mut *raw;
+            app.attach(hwnd, &options);
+        }
+
+        if options.selftest {
+            let result = (*raw).selftest_run();
+            let code = match &result {
+                Ok(report) => {
+                    crate::logging::log_info("selftest", report);
+                    0
+                }
+                Err(error) => {
+                    crate::logging::log_error("selftest", error);
+                    3
+                }
+            };
+            if let Some(path) = &options.report {
+                if let Some(parent) = path.parent() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+                let text = match &result {
+                    Ok(report) => format!("OK\n{report}\n"),
+                    Err(error) => format!("ERROR\n{error}\n"),
+                };
+                if let Err(error) = std::fs::write(path, text) {
+                    crate::logging::log_error("selftest", &format!("raport: {error}"));
+                }
+            }
+            (*raw).quit();
+            message_loop();
+            drop(Box::from_raw(raw));
+            return code;
+        }
+
+        message_loop();
+        drop(Box::from_raw(raw));
+        0
+    }
+}

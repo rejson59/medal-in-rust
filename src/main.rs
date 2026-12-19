@@ -4,31 +4,9 @@
 //! hotkey instantly muxes the last N seconds into a progressive MP4. No frame is
 //! ever decoded, copied through user space, or re-encoded to make a clip.
 
-mod audio;
-mod autostart;
-mod bench;
-mod cli;
-mod config;
-mod ffmpeg;
-mod fsutil;
-mod game;
-mod hotkey;
-mod ipc;
-mod mp4;
-mod notify;
-mod progress;
-mod report;
-mod ring;
-mod selftest;
-mod session;
-mod setup;
-mod share;
-mod signals;
-mod stats;
-mod tray;
-mod tui;
+use medal::*;
 
-use config::Config;
+use medal::config::Config;
 use std::path::Path;
 
 const USAGE: &str = "\

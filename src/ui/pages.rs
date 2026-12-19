@@ -1,0 +1,1037 @@
+//! Rysowanie paska tytułu, sidebara i pięciu stron aplikacji.
+//!
+//! Układ jest jednolity: siatka 4 px, karty z promieniem 10 px, nagłówek strony,
+//! treść, pasek statusu. Każda strona ma stan pusty/błędu, więc interfejs nigdy
+//! nie wygląda jak „zawieszony”.
+
+#![allow(dead_code)]
+
+use super::app::{human_bytes, human_ms, Action, App, Icon, Page, UpdateUi};
+use super::draw::Painter;
+use super::theme::{self, Mode};
+use super::win32::{self, Point, Rect};
+
+impl App {
+    // ------------------------------------------------------------ pasek tytułu
+
+    pub fn draw_titlebar(&mut self, p: &mut Painter, rect: Rect) {
+        let palette = self.palette;
+        let height = self.px(40);
+        let bar = Rect::new(rect.left, rect.top, rect.right, rect.top + height);
+        p.fill(bar, palette.titlebar);
+        p.hline(bar.bottom - 1, bar.left, bar.right, palette.border);
+
+        let logo_size = self.px(18);
+        let logo = Rect::new(
+            bar.left + self.px(14),
+            bar.top + (height - logo_size) / 2,
+            bar.left + self.px(14) + logo_size,
+            bar.top + (height + logo_size) / 2,
+        );
+        p.card(logo, self.px(5), palette.surface_alt, palette.border_strong);
+        p.play_triangle(logo, palette.accent);
+
+        let title_rect = Rect::new(
+            logo.right + self.px(10),
+            bar.top,
+            logo.right + self.px(200),
+            bar.bottom,
+        );
+        p.label(self.fonts.body_strong, "medal", title_rect, palette.text);
+        let version = format!("v{}", crate::update::CURRENT_VERSION);
+        let version_rect = Rect::new(
+            title_rect.left + p.text_width(self.fonts.body_strong, "medal") + self.px(8),
+            bar.top,
+            bar.right - self.px(160),
+            bar.bottom,
+        );
+        p.label(self.fonts.small, &version, version_rect, palette.text_muted);
+
+        // Przyciski systemowe po prawej.
+        let button_w = self.px(46);
+        let close = Rect::new(bar.right - button_w, bar.top, bar.right, bar.bottom);
+        let maximize = Rect::new(close.left - button_w, bar.top, close.left, bar.bottom);
+        let minimize = Rect::new(maximize.left - button_w, bar.top, maximize.left, bar.bottom);
+        self.caption_button(p, minimize, Icon::Minimize, Action::Minimize);
+        let maximized = unsafe { win32::IsZoomed(self.hwnd) != 0 };
+        self.caption_button(
+            p,
+            maximize,
+            if maximized { Icon::Restore } else { Icon::Maximize },
+            Action::Maximize,
+        );
+        self.caption_button(p, close, Icon::Close, Action::Close);
+    }
+
+    // --------------------------------------------------------------- sidebar
+
+    pub fn draw_sidebar(&mut self, p: &mut Painter, rect: Rect) {
+        let palette = self.palette;
+        let top = rect.top + self.px(40);
+        let sidebar = Rect::new(rect.left, top, rect.left + self.px(216), rect.bottom);
+        p.fill(sidebar, palette.sidebar);
+        p.vline(sidebar.right - 1, sidebar.top, sidebar.bottom, palette.border);
+
+        let mut y = sidebar.top + self.px(18);
+        let item_h = self.px(38);
+        let items: [Page; 5] = Page::all();
+        for page in items {
+            let item = Rect::new(
+                sidebar.left + self.px(12),
+                y,
+                sidebar.right - self.px(12),
+                y + item_h,
+            );
+            let active = self.page == page;
+            self.nav_item(p, item, page, active);
+            y += item_h + self.px(4);
+        }
+
+        // Dolny blok: stan bufora, motyw, wersja.
+        let footer_h = self.px(122);
+        let footer = Rect::new(
+            sidebar.left + self.px(12),
+            sidebar.bottom - footer_h,
+            sidebar.right - self.px(12),
+            sidebar.bottom - self.px(12),
+        );
+        p.hline(footer.top, footer.left, footer.right, palette.border);
+
+        let running = self.snapshot.running;
+        let dot_color = if running { palette.success } else { palette.text_muted };
+        p.dot(
+            Point {
+                x: footer.left + self.px(4),
+                y: footer.top + self.px(20),
+            },
+            self.px(4),
+            dot_color,
+        );
+        let state_text = if running {
+            "Bufor działa"
+        } else {
+            "Bufor zatrzymany"
+        };
+        p.label(
+            self.fonts.small,
+            state_text,
+            Rect::new(
+                footer.left + self.px(14),
+                footer.top + self.px(8),
+                footer.right,
+                footer.top + self.px(32),
+            ),
+            palette.text_soft,
+        );
+
+        let theme_label = format!("Motyw: {}", self.settings.theme.label());
+        let theme_rect = Rect::new(
+            footer.left,
+            footer.top + self.px(38),
+            footer.right,
+            footer.top + self.px(62),
+        );
+        self.button(
+            p,
+            theme_rect,
+            &theme_label,
+            Action::CycleTheme,
+            super::widgets::ButtonKind::Ghost,
+            true,
+            None,
+        );
+
+        let hint = Rect::new(
+            footer.left,
+            footer.bottom - self.px(18),
+            footer.right,
+            footer.bottom,
+        );
+        p.label(
+            self.fonts.small,
+            &format!("wersja {}", crate::update::CURRENT_VERSION),
+            hint,
+            palette.text_muted,
+        );
+    }
+
+    // ----------------------------------------------------------- pasek statusu
+
+    pub fn draw_status_bar(&mut self, p: &mut Painter, rect: Rect) {
+        let palette = self.palette;
+        let height = self.px(34);
+        let left = rect.left + self.px(216);
+        let bar = Rect::new(left, rect.bottom - height, rect.right, rect.bottom);
+        p.fill(bar, palette.window);
+        p.hline(bar.top, bar.left, bar.right, palette.border);
+
+        let text_rect = Rect::new(
+            bar.left + self.px(28),
+            bar.top,
+            bar.right - self.px(20),
+            bar.bottom,
+        );
+        match &self.toast {
+            Some(toast) => {
+                let color = match toast.kind {
+                    super::task::ToastKind::Error => palette.danger,
+                    super::task::ToastKind::Success => palette.success,
+                    super::task::ToastKind::Info => palette.text_soft,
+                };
+                p.label(self.fonts.small, &toast.text, text_rect, color);
+            }
+            None => {
+                let hint = if self.snapshot.running {
+                    "Bufor działa w tle. F8 zapisuje klip, F5 odświeża, Ctrl+1..5 zmienia stronę."
+                } else {
+                    "Bufor jest wyłączony — uruchom go, żeby zapisywać klipy z ostatnich sekund."
+                };
+                p.label(self.fonts.small, hint, text_rect, palette.text_muted);
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ strony
+
+    pub fn draw_page(&mut self, p: &mut Painter, content: Rect) {
+        let palette = self.palette;
+        p.fill(
+            Rect::new(content.left, content.top, content.right, content.bottom),
+            palette.window,
+        );
+        let area = self.page_area(content);
+        let title_rect = Rect::new(area.left, area.top, area.right, area.top + self.px(34));
+        p.label(self.fonts.display, self.page.title(), title_rect, palette.text);
+        let subtitle_rect = Rect::new(
+            area.left,
+            title_rect.bottom - self.px(2),
+            area.right,
+            title_rect.bottom + self.px(20),
+        );
+        p.label(
+            self.fonts.body,
+            self.page.subtitle(),
+            subtitle_rect,
+            palette.text_muted,
+        );
+        let body = Rect::new(
+            area.left,
+            subtitle_rect.bottom + self.px(14),
+            area.right,
+            area.bottom,
+        );
+        match self.page {
+            Page::Home => self.draw_home(p, body),
+            Page::Clips => self.draw_clips(p, body),
+            Page::Settings => self.draw_settings(p, body),
+            Page::Updates => self.draw_updates(p, body),
+            Page::Logs => self.draw_logs(p, body),
+        }
+    }
+
+    fn draw_home(&mut self, p: &mut Painter, area: Rect) {
+        let palette = self.palette;
+        let running = self.snapshot.running;
+        let status_card = Rect::new(area.left, area.top, area.right, area.top + self.px(96));
+        self.card(p, status_card);
+
+        let dot_x = status_card.left + self.px(24);
+        let dot_y = status_card.top + self.px(32);
+        p.dot(
+            Point { x: dot_x, y: dot_y },
+            self.px(5),
+            if running { palette.success } else { palette.text_muted },
+        );
+        let headline = if running { "Bufor działa" } else { "Bufor zatrzymany" };
+        p.label(
+            self.fonts.subtitle,
+            headline,
+            Rect::new(
+                dot_x + self.px(16),
+                status_card.top + self.px(18),
+                status_card.right - self.px(320),
+                status_card.top + self.px(44),
+            ),
+            palette.text,
+        );
+        let detail = if running {
+            let status = self.snapshot.status.clone().unwrap_or_default();
+            format!(
+                "{} w pamięci · {} · {:.0} fps · {} kb/s",
+                human_bytes(status.ring_bytes),
+                human_ms(status.span_ms),
+                status.fps,
+                status.bitrate_kbps
+            )
+        } else if let Some(error) = &self.snapshot.status_error {
+            format!("Silnik nie odpowiada: {error}")
+        } else {
+            format!(
+                "Bufor {} s · enkoder {} · klawisz {}",
+                self.snapshot.buffer_seconds,
+                self.snapshot.encoder,
+                self.snapshot.hotkey
+            )
+        };
+        p.text(
+            self.fonts.small,
+            &detail,
+            Rect::new(
+                dot_x + self.px(16),
+                status_card.top + self.px(44),
+                status_card.right - self.px(300),
+                status_card.top + self.px(84),
+            ),
+            palette.text_muted,
+            win32::DT_LEFT | win32::DT_TOP | win32::DT_WORDBREAK,
+        );
+
+        // Akcje po prawej stronie karty.
+        let button_h = self.px(34);
+        let save_w = self.px(132);
+        let save = Rect::new(
+            status_card.right - self.px(16) - save_w,
+            status_card.top + (self.px(96) - button_h) / 2,
+            status_card.right - self.px(16),
+            status_card.top + (self.px(96) + button_h) / 2,
+        );
+        self.button(
+            p,
+            save,
+            "Zapisz klip",
+            Action::Save,
+            super::widgets::ButtonKind::Primary,
+            running,
+            Some(Icon::Save),
+        );
+        let toggle_w = self.px(150);
+        let toggle = Rect::new(
+            save.left - self.px(10) - toggle_w,
+            save.top,
+            save.left - self.px(10),
+            save.bottom,
+        );
+        if running {
+            self.button(
+                p,
+                toggle,
+                "Zatrzymaj bufor",
+                Action::StopEngine,
+                super::widgets::ButtonKind::Ghost,
+                true,
+                Some(Icon::Stop),
+            );
+        } else {
+            self.button(
+                p,
+                toggle,
+                "Uruchom bufor",
+                Action::StartEngine,
+                super::widgets::ButtonKind::Ghost,
+                true,
+                Some(Icon::Play),
+            );
+        }
+
+        // Cztery kafelki ze statystykami.
+        let stats_top = status_card.bottom + self.px(16);
+        let gap = self.px(12);
+        let tile_w = (area.width() - gap * 3) / 4;
+        let tile_h = self.px(78);
+        let status = self.snapshot.status.clone().unwrap_or_default();
+        let tiles: [(&str, String); 4] = [
+            ("Bufor", human_ms(status.span_ms)),
+            ("Bitrate", format!("{} kb/s", status.bitrate_kbps)),
+            ("Kodowanie", format!("{:.0} fps", status.fps)),
+            ("Klipy", format!("{}", self.snapshot.clips.len())),
+        ];
+        for (index, (label, value)) in tiles.iter().enumerate() {
+            let tile = Rect::new(
+                area.left + (tile_w + gap) * index as i32,
+                stats_top,
+                area.left + (tile_w + gap) * index as i32 + tile_w,
+                stats_top + tile_h,
+            );
+            self.card(p, tile);
+            p.label(
+                self.fonts.small,
+                label,
+                Rect::new(tile.left + self.px(16), tile.top + self.px(10), tile.right - self.px(12), tile.top + self.px(30)),
+                palette.text_muted,
+            );
+            p.label(
+                self.fonts.title,
+                value,
+                Rect::new(tile.left + self.px(16), tile.top + self.px(30), tile.right - self.px(12), tile.bottom - self.px(8)),
+                palette.text,
+            );
+        }
+
+        // Druga linia akcji.
+        let actions_top = stats_top + tile_h + self.px(16);
+        let action_h = self.px(34);
+        let mut x = area.left;
+        let entries: [(&str, Action, Icon); 3] = [
+            ("Odśwież", Action::Refresh, Icon::Refresh),
+            ("Folder klipów", Action::OpenClipsFolder, Icon::Folder),
+            ("Dziennik", Action::Nav(Page::Logs), Icon::Logs),
+        ];
+        for (label, action, icon) in entries {
+            let width = p.text_width(self.fonts.body, label) + self.px(56);
+            let rect = Rect::new(x, actions_top, x + width, actions_top + action_h);
+            self.button(
+                p,
+                rect,
+                label,
+                action,
+                super::widgets::ButtonKind::Ghost,
+                true,
+                Some(icon),
+            );
+            x += width + self.px(10);
+        }
+
+        // Ostatnie klipy.
+        let list_top = actions_top + action_h + self.px(20);
+        p.label(
+            self.fonts.body_strong,
+            "Ostatnie klipy",
+            Rect::new(area.left, list_top, area.right, list_top + self.px(22)),
+            palette.text_soft,
+        );
+        let rows_top = list_top + self.px(28);
+        if self.snapshot.clips.is_empty() {
+            let empty = Rect::new(area.left, rows_top, area.right, rows_top + self.px(92));
+            p.card(empty, self.px(10), palette.surface_alt, palette.border);
+            p.label_center(
+                self.fonts.body,
+                "Brak klipów. Uruchom bufor i naciśnij klawisz zapisu w grze.",
+                Rect::new(empty.left + self.px(16), empty.top, empty.right - self.px(16), empty.bottom),
+                palette.text_muted,
+            );
+            return;
+        }
+        let mut y = rows_top;
+        let row_h = self.px(52);
+        for (index, clip) in self.snapshot.clips.iter().take(4).enumerate() {
+            let row = Rect::new(area.left, y, area.right, y + row_h);
+            p.card(row, self.px(10), palette.surface, palette.border);
+            let name = clip
+                .path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_else(|| clip.title.clone());
+            p.label(
+                self.fonts.body_strong,
+                &name,
+                Rect::new(row.left + self.px(16), row.top + self.px(8), row.right - self.px(120), row.top + self.px(30)),
+                palette.text,
+            );
+            let meta = format!(
+                "{} · {:.1} s · {}",
+                clip.created,
+                clip.seconds,
+                human_bytes(clip.bytes)
+            );
+            p.label(
+                self.fonts.small,
+                &meta,
+                Rect::new(row.left + self.px(16), row.top + self.px(28), row.right - self.px(120), row.bottom),
+                palette.text_muted,
+            );
+            let open = Rect::new(
+                row.right - self.px(104),
+                row.top + (row_h - self.px(28)) / 2,
+                row.right - self.px(16),
+                row.top + (row_h + self.px(28)) / 2,
+            );
+            self.button(
+                p,
+                open,
+                "Otwórz",
+                Action::OpenClip(index),
+                super::widgets::ButtonKind::Ghost,
+                true,
+                None,
+            );
+            y += row_h + self.px(8);
+            if y + row_h > area.bottom {
+                break;
+            }
+        }
+    }
+
+    fn draw_clips(&mut self, p: &mut Painter, area: Rect) {
+        let palette = self.palette;
+        let toolbar_h = self.px(34);
+        let mut x = area.left;
+        for (label, action, icon) in [
+            ("Odśwież", Action::Refresh, Icon::Refresh),
+            ("Folder klipów", Action::OpenClipsFolder, Icon::Folder),
+        ] {
+            let width = p.text_width(self.fonts.body, label) + self.px(56);
+            let rect = Rect::new(x, area.top, x + width, area.top + toolbar_h);
+            self.button(
+                p,
+                rect,
+                label,
+                action,
+                super::widgets::ButtonKind::Ghost,
+                true,
+                Some(icon),
+            );
+            x += width + self.px(10);
+        }
+        p.label_right(
+            self.fonts.small,
+            &format!("{} klipów", self.snapshot.clips.len()),
+            Rect::new(area.right - self.px(200), area.top, area.right, area.top + toolbar_h),
+            palette.text_muted,
+        );
+
+        let list_top = area.top + toolbar_h + self.px(14);
+        if self.snapshot.clips.is_empty() {
+            let empty = Rect::new(area.left, list_top, area.right, list_top + self.px(120));
+            self.card(p, empty);
+            p.label_center(
+                self.fonts.subtitle,
+                "Brak klipów",
+                Rect::new(empty.left, empty.top + self.px(28), empty.right, empty.top + self.px(54)),
+                palette.text_soft,
+            );
+            p.label_center(
+                self.fonts.small,
+                &format!("Klipy trafiają do {}", self.snapshot.output_dir.display()),
+                Rect::new(empty.left + self.px(16), empty.top + self.px(54), empty.right - self.px(16), empty.top + self.px(80)),
+                palette.text_muted,
+            );
+            return;
+        }
+
+        let row_h = self.px(58);
+        let total = self.snapshot.clips.len();
+        let visible = (((area.bottom - list_top) / (row_h + self.px(8))).max(1)) as usize;
+        let first = ((self.scroll / (row_h + self.px(8)) as f32) as usize).min(total.saturating_sub(1));
+        let mut y = list_top;
+        for index in first..total.min(first + visible) {
+            let clip = &self.snapshot.clips[index];
+            let row = Rect::new(area.left, y, area.right, y + row_h);
+            p.card(row, self.px(10), palette.surface, palette.border);
+            let name = clip
+                .path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_else(|| clip.title.clone());
+            p.label(
+                self.fonts.body_strong,
+                &name,
+                Rect::new(row.left + self.px(16), row.top + self.px(10), row.right - self.px(300), row.top + self.px(34)),
+                palette.text,
+            );
+            let meta = format!(
+                "{} · {:.1} s · {} · {}",
+                clip.created,
+                clip.seconds,
+                human_bytes(clip.bytes),
+                if clip.game.is_empty() { "bez gry" } else { clip.game.as_str() }
+            );
+            p.label(
+                self.fonts.small,
+                &meta,
+                Rect::new(row.left + self.px(16), row.top + self.px(32), row.right - self.px(300), row.bottom - self.px(6)),
+                palette.text_muted,
+            );
+            let open = Rect::new(
+                row.right - self.px(216),
+                row.top + (row_h - self.px(30)) / 2,
+                row.right - self.px(128),
+                row.top + (row_h + self.px(30)) / 2,
+            );
+            self.button(
+                p,
+                open,
+                "Otwórz",
+                Action::OpenClip(index),
+                super::widgets::ButtonKind::Primary,
+                true,
+                None,
+            );
+            let reveal = Rect::new(
+                row.right - self.px(120),
+                open.top,
+                row.right - self.px(16),
+                open.bottom,
+            );
+            self.button(
+                p,
+                reveal,
+                "Folder",
+                Action::RevealClip(index),
+                super::widgets::ButtonKind::Ghost,
+                true,
+                None,
+            );
+            y += row_h + self.px(8);
+        }
+    }
+
+    fn draw_settings(&mut self, p: &mut Painter, area: Rect) {
+        let palette = self.palette;
+        let mut y = area.top;
+        let row_h = self.px(58);
+
+        // Motyw.
+        let theme_row = Rect::new(area.left, y, area.right, y + self.px(70));
+        self.card(p, theme_row);
+        self.row_text(
+            p,
+            Rect::new(theme_row.left + self.px(18), theme_row.top + self.px(10), theme_row.right - self.px(320), theme_row.bottom - self.px(8)),
+            "Motyw",
+            Some("Systemowy podąża za ustawieniem Windows; zmiana działa od razu."),
+            palette,
+        );
+        let segments = Rect::new(
+            theme_row.right - self.px(300),
+            theme_row.top + (self.px(70) - self.px(32)) / 2,
+            theme_row.right - self.px(18),
+            theme_row.top + (self.px(70) + self.px(32)) / 2,
+        );
+        let options = [
+            (Mode::System, "Systemowy"),
+            (Mode::Dark, "Ciemny"),
+            (Mode::Light, "Jasny"),
+        ];
+        self.segmented(p, segments, &options, self.settings.theme);
+        y += self.px(82);
+
+        // Przełączniki.
+        let switches: [(&str, &str, bool, Action); 4] = [
+            (
+                "Minimalizuj do zasobnika",
+                "Przycisk minimalizacji ukrywa okno zamiast chować je na pasku zadań.",
+                self.settings.minimize_to_tray,
+                Action::ToggleMinimizeToTray,
+            ),
+            (
+                "Zamykaj do zasobnika",
+                "Krzyżyk ukrywa medal w zasobniku — bufor dalej działa w tle.",
+                self.settings.close_to_tray,
+                Action::ToggleCloseToTray,
+            ),
+            (
+                "Startuj zminimalizowane",
+                "Przy autostarcie okno nie pojawia się na ekranie.",
+                self.settings.start_minimized,
+                Action::ToggleStartMinimized,
+            ),
+            (
+                "Automatycznie sprawdzaj aktualizacje",
+                "Raz na dobę, w tle, bez blokowania interfejsu.",
+                self.settings.auto_check_updates,
+                Action::ToggleAutoUpdate,
+            ),
+        ];
+        for (title, subtitle, value, action) in switches {
+            let row = Rect::new(area.left, y, area.right, y + row_h);
+            self.card(p, row);
+            self.row_text(
+                p,
+                Rect::new(row.left + self.px(18), row.top + self.px(10), row.right - self.px(90), row.bottom - self.px(8)),
+                title,
+                Some(subtitle),
+                palette,
+            );
+            let toggle = Rect::new(row.right - self.px(72), row.top, row.right - self.px(16), row.bottom);
+            self.toggle(p, toggle, value, action);
+            y += row_h + self.px(8);
+        }
+
+        y += self.px(8);
+        // Pliki aplikacji.
+        let files: [(&str, String, Action); 3] = [
+            ("Ustawienia aplikacji", crate::paths::settings_file().display().to_string(), Action::OpenConfigFile),
+            ("Log aplikacji", crate::paths::log_file().display().to_string(), Action::OpenLogFile),
+            ("Folder danych", crate::paths::config_dir().display().to_string(), Action::OpenConfigFolder),
+        ];
+        for (title, path, action) in files {
+            if y + row_h > area.bottom {
+                break;
+            }
+            let row = Rect::new(area.left, y, area.right, y + row_h);
+            self.card(p, row);
+            self.row_text(
+                p,
+                Rect::new(row.left + self.px(18), row.top + self.px(10), row.right - self.px(190), row.bottom - self.px(8)),
+                title,
+                Some(path.as_str()),
+                palette,
+            );
+            let open = Rect::new(
+                row.right - self.px(150),
+                row.top + (row_h - self.px(30)) / 2,
+                row.right - self.px(16),
+                row.top + (row_h + self.px(30)) / 2,
+            );
+            self.button(
+                p,
+                open,
+                "Otwórz",
+                action,
+                super::widgets::ButtonKind::Ghost,
+                true,
+                Some(Icon::External),
+            );
+            y += row_h + self.px(8);
+        }
+    }
+
+    fn draw_updates(&mut self, p: &mut Painter, area: Rect) {
+        let palette = self.palette;
+        let card = Rect::new(area.left, area.top, area.right, area.top + self.px(96));
+        self.card(p, card);
+        p.label(
+            self.fonts.small,
+            "Zainstalowana wersja",
+            Rect::new(card.left + self.px(18), card.top + self.px(12), card.right - self.px(200), card.top + self.px(32)),
+            palette.text_muted,
+        );
+        p.label(
+            self.fonts.title,
+            &format!("medal-desktop {}", crate::update::CURRENT_VERSION),
+            Rect::new(card.left + self.px(18), card.top + self.px(32), card.right - self.px(200), card.top + self.px(60)),
+            palette.text,
+        );
+        let source = self.settings.update_source.clone();
+        p.text(
+            self.fonts.small,
+            &format!("Źródło: {source}"),
+            Rect::new(card.left + self.px(18), card.top + self.px(62), card.right - self.px(200), card.bottom - self.px(6)),
+            palette.text_muted,
+            win32::DT_LEFT | win32::DT_TOP | win32::DT_END_ELLIPSIS | win32::DT_SINGLELINE,
+        );
+        let check_w = self.px(178);
+        let check = Rect::new(
+            card.right - self.px(16) - check_w,
+            card.top + (self.px(96) - self.px(34)) / 2,
+            card.right - self.px(16),
+            card.top + (self.px(96) + self.px(34)) / 2,
+        );
+        let busy = self.update.is_busy();
+        self.button(
+            p,
+            check,
+            if busy { "Sprawdzam…" } else { "Sprawdź aktualizacje" },
+            Action::CheckUpdates,
+            super::widgets::ButtonKind::Primary,
+            !busy,
+            Some(Icon::Updates),
+        );
+
+        let mut y = card.bottom + self.px(12);
+        let toggle_row = Rect::new(area.left, y, area.right, y + self.px(52));
+        self.card(p, toggle_row);
+        self.row_text(
+            p,
+            Rect::new(toggle_row.left + self.px(18), toggle_row.top + self.px(8), toggle_row.right - self.px(90), toggle_row.bottom - self.px(6)),
+            "Automatyczne sprawdzanie",
+            Some("Sprawdzanie w tle raz na dobę, bez blokowania pracy."),
+            palette,
+        );
+        self.toggle(
+            p,
+            Rect::new(toggle_row.right - self.px(72), toggle_row.top, toggle_row.right - self.px(16), toggle_row.bottom),
+            self.settings.auto_check_updates,
+            Action::ToggleAutoUpdate,
+        );
+        y += self.px(64);
+
+        if let Some(checked) = &self.update_checked {
+            p.label(
+                self.fonts.small,
+                &format!("Ostatnie sprawdzenie: {checked}"),
+                Rect::new(area.left, y, area.right, y + self.px(20)),
+                palette.text_muted,
+            );
+            y += self.px(24);
+        }
+
+        let panel = Rect::new(area.left, y, area.right, area.bottom);
+        self.card(p, panel);
+        let inner = Rect::new(
+            panel.left + self.px(18),
+            panel.top + self.px(16),
+            panel.right - self.px(18),
+            panel.bottom - self.px(16),
+        );
+        match self.update.clone() {
+            UpdateUi::Idle => {
+                p.label(
+                    self.fonts.body,
+                    "Kliknij „Sprawdź aktualizacje”, żeby odpytać źródło.",
+                    inner,
+                    palette.text_muted,
+                );
+            }
+            UpdateUi::Checking => {
+                p.label(
+                    self.fonts.body,
+                    "Sprawdzam dostępne wersje…",
+                    inner,
+                    palette.text_soft,
+                );
+            }
+            UpdateUi::UpToDate => {
+                p.label(
+                    self.fonts.body_strong,
+                    "Masz najnowszą wersję.",
+                    Rect::new(inner.left, inner.top, inner.right, inner.top + self.px(24)),
+                    palette.success,
+                );
+                p.label(
+                    self.fonts.small,
+                    "Kolejne sprawdzenie możesz wykonać w dowolnym momencie.",
+                    Rect::new(inner.left, inner.top + self.px(26), inner.right, inner.top + self.px(48)),
+                    palette.text_muted,
+                );
+            }
+            UpdateUi::Failed(message) => {
+                p.label(
+                    self.fonts.body_strong,
+                    "Nie udało się sprawdzić aktualizacji",
+                    Rect::new(inner.left, inner.top, inner.right, inner.top + self.px(24)),
+                    palette.danger,
+                );
+                p.text(
+                    self.fonts.small,
+                    &message,
+                    Rect::new(inner.left, inner.top + self.px(26), inner.right, inner.top + self.px(96)),
+                    palette.text_soft,
+                    win32::DT_LEFT | win32::DT_TOP | win32::DT_WORDBREAK,
+                );
+                let retry = Rect::new(inner.left, inner.top + self.px(100), inner.left + self.px(170), inner.top + self.px(132));
+                if inner.bottom > retry.bottom {
+                    self.button(
+                        p,
+                        retry,
+                        "Spróbuj ponownie",
+                        Action::CheckUpdates,
+                        super::widgets::ButtonKind::Ghost,
+                        true,
+                        Some(Icon::Refresh),
+                    );
+                }
+            }
+            UpdateUi::Available(release) => {
+                p.label(
+                    self.fonts.body_strong,
+                    &format!("Dostępna wersja {}", release.version),
+                    Rect::new(inner.left, inner.top, inner.right, inner.top + self.px(24)),
+                    palette.text,
+                );
+                let mut line_y = inner.top + self.px(28);
+                for line in release.summary(6) {
+                    if line_y + self.px(18) > inner.bottom - self.px(44) {
+                        break;
+                    }
+                    p.label(
+                        self.fonts.small,
+                        &format!("• {line}"),
+                        Rect::new(inner.left, line_y, inner.right - self.px(300), line_y + self.px(18)),
+                        palette.text_soft,
+                    );
+                    line_y += self.px(18);
+                }
+                let download = Rect::new(
+                    inner.right - self.px(330),
+                    inner.bottom - self.px(34),
+                    inner.right - self.px(180),
+                    inner.bottom,
+                );
+                let page = Rect::new(
+                    inner.right - self.px(170),
+                    inner.bottom - self.px(34),
+                    inner.right,
+                    inner.bottom,
+                );
+                if release.download_url.is_some() && download.bottom <= inner.bottom {
+                    self.button(
+                        p,
+                        download,
+                        "Pobierz",
+                        Action::DownloadUpdate,
+                        super::widgets::ButtonKind::Primary,
+                        true,
+                        Some(Icon::Download),
+                    );
+                }
+                if release.page_url.is_some() {
+                    self.button(
+                        p,
+                        page,
+                        "Otwórz wydanie",
+                        Action::OpenRelease,
+                        super::widgets::ButtonKind::Ghost,
+                        true,
+                        Some(Icon::External),
+                    );
+                }
+            }
+            UpdateUi::Downloading { done, total, .. } => {
+                p.label(
+                    self.fonts.body_strong,
+                    "Pobieram aktualizację…",
+                    Rect::new(inner.left, inner.top, inner.right, inner.top + self.px(24)),
+                    palette.text,
+                );
+                let ratio = match total {
+                    Some(total) if total > 0 => done as f32 / total as f32,
+                    _ => 0.0,
+                };
+                let bar = Rect::new(
+                    inner.left,
+                    inner.top + self.px(34),
+                    inner.right,
+                    inner.top + self.px(44),
+                );
+                self.progress(p, bar, ratio);
+                let label = match total {
+                    Some(total) if total > 0 => {
+                        format!("{} z {} ({:.0}%)", human_bytes(done), human_bytes(total), ratio * 100.0)
+                    }
+                    _ => format!("{} pobrane", human_bytes(done)),
+                };
+                p.label(
+                    self.fonts.small,
+                    &label,
+                    Rect::new(inner.left, bar.bottom + self.px(6), inner.right, bar.bottom + self.px(26)),
+                    palette.text_muted,
+                );
+            }
+            UpdateUi::Ready { path, release } => {
+                p.label(
+                    self.fonts.body_strong,
+                    &format!("Aktualizacja {} gotowa", release.version),
+                    Rect::new(inner.left, inner.top, inner.right, inner.top + self.px(24)),
+                    palette.success,
+                );
+                p.text(
+                    self.fonts.small,
+                    &format!("Plik: {}", path.display()),
+                    Rect::new(inner.left, inner.top + self.px(26), inner.right, inner.top + self.px(60)),
+                    palette.text_muted,
+                    win32::DT_LEFT | win32::DT_TOP | win32::DT_END_ELLIPSIS | win32::DT_SINGLELINE,
+                );
+                let install = Rect::new(
+                    inner.left,
+                    inner.bottom - self.px(34),
+                    inner.left + self.px(210),
+                    inner.bottom,
+                );
+                self.button(
+                    p,
+                    install,
+                    "Zainstaluj i zamknij",
+                    Action::InstallUpdate,
+                    super::widgets::ButtonKind::Primary,
+                    true,
+                    Some(Icon::Check),
+                );
+            }
+        }
+    }
+
+    fn draw_logs(&mut self, p: &mut Painter, area: Rect) {
+        let palette = self.palette;
+        let toolbar_h = self.px(34);
+        let mut x = area.left;
+        let buttons: [(&str, Action, Icon); 4] = [
+            ("Odśwież", Action::RefreshLogs, Icon::Refresh),
+            ("Otwórz plik", Action::OpenLogFile, Icon::File),
+            ("Folder logów", Action::OpenLogFolder, Icon::Folder),
+            ("Archiwizuj", Action::ClearLogs, Icon::Trash),
+        ];
+        for (label, action, icon) in buttons {
+            let width = p.text_width(self.fonts.body, label) + self.px(56);
+            let rect = Rect::new(x, area.top, x + width, area.top + toolbar_h);
+            self.button(
+                p,
+                rect,
+                label,
+                action,
+                super::widgets::ButtonKind::Ghost,
+                true,
+                Some(icon),
+            );
+            x += width + self.px(10);
+        }
+
+        let panel = Rect::new(
+            area.left,
+            area.top + toolbar_h + self.px(14),
+            area.right,
+            area.bottom,
+        );
+        self.card(p, panel);
+        let inner = Rect::new(
+            panel.left + self.px(14),
+            panel.top + self.px(12),
+            panel.right - self.px(14),
+            panel.bottom - self.px(12),
+        );
+        if let Some(error) = self.log_error.clone() {
+            p.label(
+                self.fonts.body,
+                &format!("Nie można odczytać logu: {error}"),
+                inner,
+                palette.danger,
+            );
+            return;
+        }
+        if self.logs.is_empty() {
+            p.label_center(
+                self.fonts.body,
+                "Dziennik jest pusty — pojawią się tu wpisy diagnostyczne.",
+                inner,
+                palette.text_muted,
+            );
+            return;
+        }
+        let line_h = self.px(16);
+        let capacity = ((inner.height() / line_h).max(1)) as usize;
+        let total = self.logs.len();
+        let max_scroll = total.saturating_sub(capacity) as f32 * line_h as f32;
+        if self.log_scroll > max_scroll {
+            self.log_scroll = max_scroll;
+        }
+        let first = (self.log_scroll / line_h as f32) as usize;
+        let mut y = inner.top;
+        for line in self.logs.iter().skip(first).take(capacity) {
+            let color = if line.contains("ERROR") {
+                palette.danger
+            } else if line.contains("WARN") {
+                palette.warning
+            } else {
+                palette.text_soft
+            };
+            p.label(
+                self.fonts.mono,
+                line,
+                Rect::new(inner.left, y, inner.right, y + line_h),
+                color,
+            );
+            y += line_h;
+        }
+        let more = Rect::new(inner.left, inner.bottom - self.px(16), inner.right, inner.bottom);
+        let info = format!(
+            "{} wpisów · rolka myszy przewija · plik: {}",
+            total,
+            crate::paths::log_file().display()
+        );
+        p.label(self.fonts.small, &info, more, palette.text_muted);
+    }
+}
+
+/// Kolor tła karty w zależności od motywu (dla testów kontrastu).
+pub fn card_background(app: &App) -> u32 {
+    theme::palette(app.settings.theme).surface
+}

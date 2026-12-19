@@ -1,6 +1,6 @@
 [package]
 name = "medal"
-version = "1.4.0"
+version = "1.5.0"
 edition = "2021"
 rust-version = "1.66"
 description = "Medal-style game clipper rewritten in Rust: GPU replay buffer, zero-copy packet ring, instant clips"
@@ -11,6 +11,13 @@ readme = "README.md"
 [[bin]]
 name = "medal"
 path = "src/main.rs"
+
+# Aplikacja okienkowa (Windows): Win32/GDI, zasobnik, ustawienia, aktualizacje.
+# Na Linux/macOS kompiluje się jako cienki „wrapper” wypisujący komunikat,
+# dzięki czemu CI pozostaje zielone na wszystkich platformach.
+[[bin]]
+name = "medal-desktop"
+path = "src/bin/medal-desktop.rs"
 
 # Zero dependencies on purpose:
 #  * builds offline (no crates.io, no vendored registry)
