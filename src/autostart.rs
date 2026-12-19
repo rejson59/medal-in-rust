@@ -26,10 +26,12 @@ fn exe_path() -> Result<PathBuf, String> {
     std::env::current_exe().map_err(|e| format!("nie znam sciezki do medal: {}", e))
 }
 
-pub fn apply(mode: Mode) -> Result<String, String> {
+/// `tray` wybiera, co ma sie uruchamiac po zalogowaniu: `medal tray`
+/// (ikona + menu) czy samo `medal run`.
+pub fn apply(mode: Mode, tray: bool) -> Result<String, String> {
     match mode {
         Mode::Status => status(),
-        Mode::On => install(),
+        Mode::On => install(tray),
         Mode::Off => remove(),
     }
 }
@@ -38,14 +40,16 @@ pub fn apply(mode: Mode) -> Result<String, String> {
 const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
 
 #[cfg(windows)]
-fn install() -> Result<String, String> {
+fn install(tray: bool) -> Result<String, String> {
     let exe = exe_path()?;
+    let mode = if tray { "tray" } else { "run" };
     // `start /min` keeps the console out of the way at logon.
-    let command = format!(r#"cmd /c start "" /min "{}" run"#, exe.display());
+    let command = format!(r#"cmd /c start "" /min "{}" {}"#, exe.display(), mode);
     run_reg(&["add", RUN_KEY, "/v", "Medal", "/t", "REG_SZ", "/d", &command, "/f"])?;
     Ok(format!(
-        "autostart wlaczony (HKCU Run): {} run",
-        exe.display()
+        "autostart wlaczony (HKCU Run): {} {}",
+        exe.display(),
+        mode
     ))
 }
 
@@ -67,7 +71,8 @@ fn status() -> Result<String, String> {
                 .unwrap_or("")
                 .trim()
                 .to_string();
-            Ok(format!("autostart: wlaczony ({})", line))
+            let mode = if line.contains("tray") { "z ikona" } else { "w tle" };
+            Ok(format!("autostart: wlaczony ({}, {})", mode, line))
         }
         Err(_) => Ok(String::from("autostart: wylaczony")),
     }
@@ -95,7 +100,7 @@ fn desktop_file() -> PathBuf {
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
-fn install() -> Result<String, String> {
+fn install(tray: bool) -> Result<String, String> {
     let exe = exe_path()?;
     let path = desktop_file();
     if let Some(parent) = path.parent() {
@@ -107,7 +112,14 @@ fn install() -> Result<String, String> {
         exe.display()
     );
     std::fs::write(&path, body).map_err(|e| format!("nie moge zapisac {}: {}", path.display(), e))?;
-    Ok(format!("autostart wlaczony: {}", path.display()))
+    Ok(if tray {
+        format!(
+            "autostart wlaczony: {} (ikona w zasobniku jest tylko na Windows — wpisano `run`)",
+            path.display()
+        )
+    } else {
+        format!("autostart wlaczony: {}", path.display())
+    })
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
@@ -140,7 +152,7 @@ fn plist_file() -> PathBuf {
 }
 
 #[cfg(target_os = "macos")]
-fn install() -> Result<String, String> {
+fn install(tray: bool) -> Result<String, String> {
     let exe = exe_path()?;
     let path = plist_file();
     if let Some(parent) = path.parent() {
@@ -152,9 +164,15 @@ fn install() -> Result<String, String> {
         exe.display()
     );
     std::fs::write(&path, body).map_err(|e| format!("nie moge zapisac {}: {}", path.display(), e))?;
+    let note = if tray {
+        " (ikona w zasobniku jest tylko na Windows — wpisano `run`)"
+    } else {
+        ""
+    };
     Ok(format!(
-        "autostart wlaczony: {} (wyloguj sie i zaloguj, albo: launchctl load {})",
+        "autostart wlaczony: {}{} (wyloguj sie i zaloguj, albo: launchctl load {})",
         path.display(),
+        note,
         path.display()
     ))
 }

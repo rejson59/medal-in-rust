@@ -77,6 +77,23 @@ Pliki lądują w `clips\` jako `2026-12-19_18-30-05_Elden Ring.mp4` — nazwa bi
 Druga kopia `medal.exe run` odmówi startu (port sterowania jest zajęty) — nie ma ryzyka, że
 dwie kopie będą kodować ten sam obraz.
 
+## 6. Ikona w zasobniku (tray)
+
+Jeśli nie chcesz trzymać okna konsoli, uruchamiaj `medal tray` — to ten sam bufor,
+tylko sterowany z ikony przy zegarze:
+
+```powershell
+.\medal.exe tray                     # ikona + menu; sam uruchamia bufor
+.\medal.exe autostart on --tray      # to samo po zalogowaniu, bez okna
+```
+
+* dwuklik na ikonie = zapisz klip z bufora (tytuł z okna gry),
+* prawy przycisk = *Zapisz ostatnie N s*, *Uruchom/Zatrzymaj*, *Otwórz folder klipów*,
+  *Otwórz medal.toml*, *Zakończ*,
+* podpowiedź ikony mówi, czy bufor działa i ile sekund trzyma,
+* *Zakończ* zatrzymuje też bufor, który tray uruchomił,
+* gdy explorer się zrestartuje, ikona wraca sama.
+
 ## Typowe problemy
 
 | Objaw | Przyczyna i co zrobić |
@@ -88,6 +105,8 @@ dwie kopie będą kodować ten sam obraz.
 | `bufor jest pusty` | zapis w pierwszych sekundach po starcie — poczekaj, aż `medal status` pokaże okno bufora |
 | gra w exclusive fullscreen nie jest nagrywana | przełącz na „borderless windowed” albo użyj `capture_backend = "gdigrab"` |
 | F8 nie działa w grze | gra przechwytuje klawisz — użyj `medal save` (można podpiąć pod makro) |
+| brak ikony przy zegarze | `medal tray` uruchomiony bez uprawnień? Sprawdź `medal status`; ikona wraca po restarcie explorera |
+| dwuklik nie zapisuje klipu | bufor jeszcze nie działa — menu → *Uruchom nagrywanie*, potem `medal status` |
 | za duży RAM | `medal bench` pokaże, ile sekund mieści się w `max_buffer_mb`; zmniejsz `buffer_seconds` |
 
 ## Co pokazać, gdy coś nie działa

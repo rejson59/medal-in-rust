@@ -26,6 +26,7 @@ pub struct Args {
     pub force: bool,
     pub separate_audio: bool,
     pub no_hotkey: bool,
+    pub tray: bool,
     pub help: bool,
 }
 
@@ -55,6 +56,7 @@ impl Args {
             force: false,
             separate_audio: false,
             no_hotkey: false,
+            tray: false,
             help: false,
         }
     }
@@ -131,6 +133,7 @@ pub fn parse(argv: &[String]) -> Result<Args, String> {
             "json" => out.json = true,
             "force" | "yes" | "y" => out.force = true,
             "separate-audio" | "two-tracks" => out.separate_audio = true,
+            "tray" | "ikona" | "tray-icon" => out.tray = true,
             "from" => out.from = value_of(inline, argv, &mut idx).and_then(|v| parse_f64(&v)),
             "to" => out.to = value_of(inline, argv, &mut idx).and_then(|v| parse_f64(&v)),
             "codec" => out.codec = value_of(inline, argv, &mut idx),

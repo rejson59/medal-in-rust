@@ -50,6 +50,7 @@ cargo build --release            # jeden plik binarny, zero zależności
 ./target/release/medal bench      # ile zapasu ma enkoder + ile RAM zje bufor
 ./target/release/medal audio      # lista urządzeń audio (pętla systemowa + mikrofony)
 ./target/release/medal run        # start bufora + hotkey
+./target/release/medal tray        # Windows: to samo, ale z ikoną w zasobniku
 ```
 
 W drugim terminalu (albo pod skrótem):
@@ -88,6 +89,21 @@ Elden Ring — 1440p i 60 fps. Wpisujesz to raz w `medal.toml`:
 na X11 `xdotool`) i przy zmianie gry restartuje pipeline z ustawieniami z profilu —
 bez rekonfiguracji z Twojej strony. Gdy gra nie ma profilu, zostają ustawienia domyślne
 (albo poprzedni profil, żeby alt-tab nie restartował enkodera w kółko).
+
+## Ikona w zasobniku (Windows)
+
+`medal tray` daje to, czego w medal.tv nie da się wyłączyć: jedną ikonę, zero okien.
+
+- **dwuklik** — zapisuje klip z okna bufora (nazwa bierze się z okna gry),
+- **prawy przycisk** — menu: *Zapisz ostatnie N s*, *Uruchom/Zatrzymaj nagrywanie*,
+  *Otwórz folder klipów*, *Otwórz medal.toml*, *Zakończ*,
+- podpowiedź ikony pokazuje, czy bufor działa, i ile sekund trzyma,
+- jeśli demon nie działa, tray sam go uruchamia (i zamyka przy wyjściu z menu),
+- po restarcie explorera ikona wraca automatycznie (`TaskbarCreated`).
+
+`medal autostart on --tray` wpisuje do `HKCU\...\Run` wersję z ikoną — po zalogowaniu
+dostajesz tray, a nie okno konsoli. Na Linuksie/macOS `medal tray` wypisze podpowiedź
+(tam rolę ikony pełni hotkey + `medal save`).
 
 ## Klipy: lista, cięcie, porządki
 
@@ -208,7 +224,7 @@ xdg-desktop-portal/PipeWire jest w roadmapie.
 **macOS** — `avfoundation` + VideoToolbox, sterowanie przez `medal save`; autostart przez
 `~/Library/LaunchAgents/pl.medal.clipper.plist` (`medal autostart on`).
 
-Autostart: Windows `HKCU\...\Run` (uruchamiane zminimalizowane), Linux
+Autostart: Windows `HKCU\...\Run` (uruchamiane zminimalizowane; `--tray` = ikona), Linux
 `~/.config/autostart/medal.desktop`, macOS LaunchAgent.
 
 ## Diagnostyka
@@ -261,6 +277,7 @@ przy Twoich ustawieniach i ile trwa zapis klipu.
 - [x] `medal setup`, `medal trim`, `medal rm`, `medal rename`, `clips --json`
 - [x] `capture.input_pipe` — Wayland (wf-recorder) i dowolne źródło surowych klatek
 - [x] workflow wydań: binarki dla trzech systemów + sumy kontrolne
+- [x] ikona w zasobniku Windows (`medal tray`, `autostart on --tray`)
 - [ ] natywny backend `xdg-desktop-portal` (Wayland bez helperów)
 - [ ] interaktywny podgląd klipu w terminalu (TUI)
 

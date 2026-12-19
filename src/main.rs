@@ -24,6 +24,7 @@ mod setup;
 mod share;
 mod signals;
 mod stats;
+mod tray;
 
 use config::Config;
 use std::path::Path;
@@ -47,7 +48,8 @@ POLECENIA:
   open [nr]      otworz klip (domyslnie ostatni) w systemowym odtwarzaczu
   audio          lista urzadzen audio (petla systemowa + mikrofony)
   setup          zmierz sprzet i zapisz dopasowany medal.toml (--force nadpisuje)
-  autostart      on|off|status — uruchamiaj bufor razem z systemem
+  autostart      on|off|status — uruchamiaj bufor razem z systemem (--tray: z ikona)
+  tray           ikona w zasobniku Windows: zapis klipu, start/stop, folder klipow
   trim           przytnij klip bez ponownego kodowania
   rm / rename    usun / zmien nazwe klipu
   config         zapisz domyslny medal.toml
@@ -141,6 +143,7 @@ fn run(argv: &[String]) -> i32 {
         "open" | "show" | "play" => open_command(&cfg, &args),
         "audio" | "audio-devices" | "devices" => audio_command(&cfg),
         "autostart" => autostart_command(&args),
+        "tray" | "ikona" | "tray-icon" => tray_command(&cfg, &args),
         "selftest" | "test" => selftest::run(&cfg),
         "config" | "init" => write_default_config(&cfg, args.config.as_deref()),
         "version" => {
@@ -298,6 +301,20 @@ fn simple_command(cfg: &Config, command: &str) -> i32 {
     }
 }
 
+fn tray_command(cfg: &Config, args: &cli::Args) -> i32 {
+    // Demon dostaje ten sam plik konfiguracji, ktory wczytal tray — inaczej
+    // uruchomiony z ikony `medal run` czytalby medal.toml z innego katalogu.
+    let path = args.config.clone().or_else(|| {
+        let candidate = std::path::PathBuf::from("medal.toml");
+        if candidate.exists() {
+            Some(candidate)
+        } else {
+            None
+        }
+    });
+    tray::run(cfg, path)
+}
+
 fn autostart_command(args: &cli::Args) -> i32 {
     let request = args.positional.first().map(|s| s.as_str()).unwrap_or("status");
     let mode = match autostart::Mode::parse(request) {
@@ -307,7 +324,7 @@ fn autostart_command(args: &cli::Args) -> i32 {
             return 2;
         }
     };
-    match autostart::apply(mode) {
+    match autostart::apply(mode, args.tray) {
         Ok(message) => {
             println!("{}", message);
             0

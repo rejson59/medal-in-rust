@@ -124,6 +124,16 @@ rozjechałoby synchronizację), dodajemy `elst` z pustą edycją o długości te
 * `SIGINT`/`SIGTERM` (Unix): handler tylko ustawia `AtomicBool` (async-signal-safe), pętla główna
   robi porządne `kill()` + `wait()` na FFmpeg.
 
+**Tray (Windows).** `src/tray.rs` to jedyne miejsce z kodem Win32 poza hotkeyem: rejestracja
+klasy okna, ukryte okno, `Shell_NotifyIconW` (`NIM_ADD/MODIFY/DELETE`), menu
+(`CreatePopupMenu` + `TrackPopupMenu` z `TPM_RETURNCMD`) i pętla `GetMessageW`. Stan żyje
+w `thread_local!`, więc `wnd_proc` nie potrzebuje `Send`-owanych globali. Tray nie koduje
+nic sam: `PING`/`SAVE`/`STOP` idą przez to samo gniazdo sterujące co CLI (z tokenem), a `PING`
+ma 250 ms timeoutu, żeby menu nie zamarzało, gdy demon właśnie muxuje klip. Zapis klipu leci
+w osobnym wątku (balonik „zapisano” przez `NIF_INFO`). Tray uruchamia `medal run` jako dziecko
+(`CREATE_NO_WINDOW`, ten sam `--config`) i zamyka je przy *Zakończ*; po restarcie explorera
+ikona wraca dzięki `RegisterWindowMessageW("TaskbarCreated")`.
+
 ## 8. Odporność na awarie
 
 * Jeśli FFmpeg padnie (brak sterownika NVENC, brak dostępu do `:0`, zły monitor), pętla główna
