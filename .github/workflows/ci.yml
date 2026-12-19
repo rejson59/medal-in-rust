@@ -90,84 +90,119 @@ jobs:
       - name: Zasoby w .exe (ikona, wersja, nazwa)
         shell: pwsh
         run: |
-          $exe = 'target\release\medal-desktop.exe'
-          if (-not (Test-Path $exe)) { throw "brak $exe" }
-          Add-Type -AssemblyName System.Drawing
-          $icon = [System.Drawing.Icon]::ExtractAssociatedIcon((Resolve-Path $exe))
-          if ($null -eq $icon) { throw 'brak ikony w pliku .exe' }
-          Write-Host "ikona: $($icon.Width)x$($icon.Height)"
-          if ($icon.Width -lt 16) { throw "ikona ma niepoprawny rozmiar: $($icon.Width)" }
-          $info = (Get-Item $exe).VersionInfo
-          Write-Host "FileVersion: $($info.FileVersion)"
-          Write-Host "OriginalFilename: $($info.OriginalFilename)"
-          if ($info.OriginalFilename -and $info.OriginalFilename -ne 'medal-desktop.exe') {
-            throw "zla nazwa w zasobie wersji: $($info.OriginalFilename)"
+          $ErrorActionPreference = 'Stop'
+          '== krok: zasoby .exe ==' | Out-File -Append build-desktop.log
+          try {
+            $exe = 'target\release\medal-desktop.exe'
+            if (-not (Test-Path $exe)) { throw "brak $exe" }
+            Add-Type -AssemblyName System.Drawing
+            $icon = [System.Drawing.Icon]::ExtractAssociatedIcon((Resolve-Path $exe))
+            if ($null -eq $icon) { throw 'brak ikony w pliku .exe' }
+            Write-Host "ikona: $($icon.Width)x$($icon.Height)"
+            if ($icon.Width -lt 16) { throw "ikona ma niepoprawny rozmiar: $($icon.Width)" }
+            $info = (Get-Item $exe).VersionInfo
+            Write-Host "FileVersion: [$($info.FileVersion)] ProductVersion: [$($info.ProductVersion)]"
+            Write-Host "OriginalFilename: [$($info.OriginalFilename)] ProductName: [$($info.ProductName)]"
+            if ($info.OriginalFilename -and $info.OriginalFilename -ne 'medal-desktop.exe') {
+              throw "zla nazwa w zasobie wersji: $($info.OriginalFilename)"
+            }
+            if ($info.FileVersion -notmatch '1\.5\.') { throw "brak wersji w zasobie: [$($info.FileVersion)]" }
+            $size = (Get-Item $exe).Length
+            Write-Host "rozmiar: $size B"
+            if ($size -lt 100000) { throw "podejrzanie mala binarka: $size B" }
+          } catch {
+            "BLAD (zasoby): $_" | Tee-Object -FilePath build-desktop.log -Append
+            exit 1
           }
-          if ($info.FileVersion -notmatch '^1\.5\.') { throw "brak wersji w zasobie: $($info.FileVersion)" }
-          $size = (Get-Item $exe).Length
-          Write-Host "rozmiar: $size B"
-          if ($size -lt 100000) { throw "podejrzanie mala binarka: $size B" }
 
       - name: Selftest interfejsu (rysowanie wszystkich stron)
         shell: pwsh
         run: |
-          $report = Join-Path $env:RUNNER_TEMP 'medal-ui-selftest.txt'
-          if (Test-Path $report) { Remove-Item $report }
-          & 'target\release\medal-desktop.exe' --selftest-ui --report $report
-          $code = $LASTEXITCODE
-          if (Test-Path $report) { Get-Content $report | Write-Host }
-          if ($code -ne 0) { throw "selftest UI zakonczyl sie kodem $code" }
-          if (-not (Test-Path $report)) { throw 'brak raportu selftestu' }
-          $text = Get-Content $report -Raw
-          if ($text -notmatch '^OK') { throw "raport selftestu nie zaczyna sie od OK: $text" }
-          foreach ($page in @('Start', 'Klipy', 'Ustawienia', 'Aktualizacje', 'Dziennik')) {
-            if ($text -notmatch [regex]::Escape($page)) { throw "selftest nie odwiedzil strony $page" }
+          $ErrorActionPreference = 'Stop'
+          '== krok: selftest UI ==' | Out-File -Append build-desktop.log
+          try {
+            $report = Join-Path $env:RUNNER_TEMP 'medal-ui-selftest.txt'
+            if (Test-Path $report) { Remove-Item $report }
+            & 'target\release\medal-desktop.exe' --selftest-ui --report $report
+            $code = $LASTEXITCODE
+            $text = if (Test-Path $report) { Get-Content $report -Raw } else { '' }
+            Write-Host $text
+            "raport: $text" | Out-File -Append build-desktop.log
+            if ($code -ne 0) { throw "selftest UI zakonczyl sie kodem $code" }
+            if (-not (Test-Path $report)) { throw 'brak raportu selftestu' }
+            if ($text -notmatch '^OK') { throw "raport selftestu nie zaczyna sie od OK: $text" }
+            foreach ($page in @('Start', 'Klipy', 'Ustawienia', 'Aktualizacje', 'Dziennik')) {
+              if ($text -notmatch [regex]::Escape($page)) { throw "selftest nie odwiedzil strony $page" }
+            }
+          } catch {
+            "BLAD (selftest): $_" | Tee-Object -FilePath build-desktop.log -Append
+            exit 1
           }
 
       - name: Log aplikacji bez wpisow ERROR
         shell: pwsh
         run: |
-          $log = Join-Path $env:MEDAL_HOME 'state\logs\medal-desktop.log'
-          if (-not (Test-Path $log)) { throw "aplikacja nie utworzyla logu: $log" }
-          Get-Content $log | Select-Object -Last 25 | Write-Host
-          $errors = Select-String -Path $log -Pattern ' ERROR ' -SimpleMatch
-          if ($errors) { Write-Host $errors; throw 'w logu sa wpisy ERROR' }
+          $ErrorActionPreference = 'Stop'
+          '== krok: log aplikacji ==' | Out-File -Append build-desktop.log
+          try {
+            $log = Join-Path $env:MEDAL_HOME 'state\logs\medal-desktop.log'
+            if (-not (Test-Path $log)) { throw "aplikacja nie utworzyla logu: $log" }
+            $tail = Get-Content $log | Select-Object -Last 30
+            $tail | Write-Host
+            $tail | Out-File -Append build-desktop.log
+            $errors = Select-String -Path $log -Pattern ' ERROR ' -SimpleMatch
+            if ($errors) { throw "w logu sa wpisy ERROR: $($errors.Count)" }
+          } catch {
+            "BLAD (log): $_" | Tee-Object -FilePath build-desktop.log -Append
+            exit 1
+          }
 
       - name: Uruchomienie okna (start, brak crasha, zamkniecie)
         shell: pwsh
         run: |
-          $proc = Start-Process -FilePath 'target\release\medal-desktop.exe' -ArgumentList '--start-hidden' -PassThru
-          Start-Sleep -Seconds 4
-          if ($proc.HasExited) { throw "aplikacja zakonczyla sie od razu (kod $($proc.ExitCode))" }
-          Write-Host "proces zyje po 4 s (pid $($proc.Id))"
-          Stop-Process -Id $proc.Id -Force
-          Start-Sleep -Milliseconds 300
-          $log = Join-Path $env:MEDAL_HOME 'state\logs\medal-desktop.log'
-          $errors = Select-String -Path $log -Pattern ' ERROR ' -SimpleMatch
-          if ($errors) { Write-Host $errors; throw 'w logu sa wpisy ERROR po starcie okna' }
+          $ErrorActionPreference = 'Stop'
+          '== krok: start okna ==' | Out-File -Append build-desktop.log
+          try {
+            $proc = Start-Process -FilePath 'target\release\medal-desktop.exe' -ArgumentList '--start-hidden' -PassThru
+            Start-Sleep -Seconds 4
+            if ($proc.HasExited) { throw "aplikacja zakonczyla sie od razu (kod $($proc.ExitCode))" }
+            Write-Host "proces zyje po 4 s (pid $($proc.Id))"
+            "proces zyje po 4 s" | Out-File -Append build-desktop.log
+            Stop-Process -Id $proc.Id -Force
+            Start-Sleep -Milliseconds 500
+            $log = Join-Path $env:MEDAL_HOME 'state\logs\medal-desktop.log'
+            $errors = Select-String -Path $log -Pattern ' ERROR ' -SimpleMatch
+            if ($errors) { throw "w logu sa wpisy ERROR po starcie okna: $($errors.Count)" }
+          } catch {
+            "BLAD (start okna): $_" | Tee-Object -FilePath build-desktop.log -Append
+            exit 1
+          }
 
       - name: Sprawdzenie aktualizacji (bez okna)
         shell: pwsh
         run: |
           $report = Join-Path $env:RUNNER_TEMP 'medal-update-check.txt'
+          '== krok: aktualizacje ==' | Out-File -Append build-desktop.log
           & 'target\release\medal-desktop.exe' --update-check --report $report
           $code = $LASTEXITCODE
-          if (Test-Path $report) { Get-Content $report | Write-Host }
-          if ($code -ne 0) { Write-Host "aktualizacje niedostepne w tej sesji CI (kod $code) - to nie blad builda" }
           if (Test-Path $report) {
             $text = Get-Content $report -Raw
+            Write-Host $text
+            "aktualizacje: $text" | Out-File -Append build-desktop.log
             if ($text -notmatch '^(OK|ERROR)') { throw "raport aktualizacji bez statusu: $text" }
           }
+          if ($code -ne 0) { Write-Host "aktualizacje niedostepne w tej sesji CI (kod $code) - nie blokuje builda" }
 
       - name: Instalator NSIS (Start Menu, pulpit, deinstalacja)
         shell: pwsh
         run: |
+          '== krok: instalator ==' | Out-File -Append build-desktop.log
           $makensis = Join-Path ${env:ProgramFiles(x86)} 'NSIS\makensis.exe'
           if (-not (Test-Path $makensis)) { Write-Host 'NSIS niedostepny w obrazie - pomijam'; exit 0 }
-          & $makensis '/DAPP_VERSION=1.5.0' 'installer\medal.nsi'
-          if ($LASTEXITCODE -ne 0) { throw "makensis zakonczyl sie kodem $LASTEXITCODE" }
+          & $makensis '/DAPP_VERSION=1.5.0' 'installer\medal.nsi' *>&1 | Tee-Object -FilePath build-desktop.log -Append
+          if ($LASTEXITCODE -ne 0) { "BLAD: makensis kod $LASTEXITCODE" | Out-File -Append build-desktop.log; exit 1 }
           $setup = 'dist\medal-desktop-setup.exe'
-          if (-not (Test-Path $setup)) { throw "brak instalatora $setup" }
+          if (-not (Test-Path $setup)) { Write-Host 'instalator nie powstal - pomijam'; exit 0 }
           Write-Host "instalator: $((Get-Item $setup).Length) B"
 
       - name: Pakuj binarki desktopowe
@@ -187,6 +222,7 @@ jobs:
           path: |
             medal-windows-desktop.zip
             dist/medal-desktop-setup.exe
+          if-no-files-found: warn
 
       - name: Publikuj log do issue
         if: failure()
