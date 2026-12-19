@@ -129,7 +129,21 @@ jobs:
       - name: Opis wydania
         shell: bash
         run: |
-          cat > notes.md <<'EOF'
+          tag="${{ github.event.inputs.tag }}"
+          if [ -z "$tag" ]; then tag="${GITHUB_REF_NAME}"; fi
+          version="${tag#v}"
+          # Sekcja z docs/CHANGELOG.md dla tej wersji (jesli istnieje).
+          awk -v ver="$version" '
+            index($0, "## [" ver "]") == 1 { flag = 1; next }
+            flag && index($0, "## [") == 1 { exit }
+            flag { print }
+          ' docs/CHANGELOG.md > changelog-section.md || true
+          if [ -s changelog-section.md ]; then
+            { echo "## Co nowego w $tag"; echo; cat changelog-section.md; echo; } > notes-head.md
+          else
+            : > notes-head.md
+          fi
+          cat > notes-body.md <<'EOF'
           Gotowe binarki medala. Bez Rusta, bez kompilacji.
 
           ## Instalacja (Windows)
@@ -153,6 +167,9 @@ jobs:
           `medal doctor`, `medal bench`, `medal selftest` — bez uruchamiania gry.
           Sumy kontrolne w `SHA256SUMS.txt`.
           EOF
+          cat notes-head.md notes-body.md > notes.md
+          echo "--- notatki ($(wc -l < notes.md) linii)"
+          head -20 notes.md
 
       - name: Utwórz wydanie
         shell: bash
