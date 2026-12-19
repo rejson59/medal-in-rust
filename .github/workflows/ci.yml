@@ -142,7 +142,7 @@ jobs:
           {
             echo "### ✅ selftest OK (commit \`${GITHUB_SHA:0:8}\`, ${{ runner.os }})"
             echo '```'
-            grep -E "^\[selftest\]|^medal selftest" build.log | tail -22 || true
+            grep -E "^\[selftest\]|^\[bench\]|^\[setup\]|^medal |^przycieto|^autostart|^dalej" build.log | tail -48 || true
             echo '```'
           } > comment.md
           jq -n --rawfile body comment.md '{body: $body}' > payload.json
