@@ -83,8 +83,18 @@ jobs:
         if: matrix.kind == 'zip'
         shell: pwsh
         run: |
-          $makensis = Join-Path ${env:ProgramFiles(x86)} 'NSIS\makensis.exe'
-          if (-not (Test-Path $makensis)) { throw "brak NSIS w obrazie: $makensis" }
+          # Obraz windows-latest nie ma NSIS w Program Files — doinstalowujemy.
+          $candidates = @(
+            (Join-Path ${env:ProgramFiles(x86)} 'NSIS\makensis.exe'),
+            (Join-Path $env:ProgramFiles 'NSIS\makensis.exe')
+          )
+          $makensis = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $makensis) {
+            choco install nsis -y --no-progress
+            $makensis = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          }
+          if (-not $makensis) { throw 'nie udalo sie zainstalowac NSIS' }
+          Write-Host "makensis: $makensis"
           $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
           Write-Host "wersja instalatora: $version"
           # OutFile wskazuje na ..\dist — katalog musi istniec przed makensis.
