@@ -29,19 +29,35 @@ impl GameProfile {
         if profile.process.is_empty() {
             return Err(String::from("profil bez nazwy procesu"));
         }
+        // Wartosc bywa w cudzyslowach (`"fps=120 quality=18"`) — zdejmujemy je
+        // przed dzieleniem, inaczej pierwszy token to `\"fps=120`.
+        let spec = unquote(spec);
+        let name = profile.process.clone();
+        let number = |value: &str| -> Result<u32, String> {
+            unquote(value).trim().parse().map_err(|_| {
+                format!("profil „{}”: oczekiwano liczby, jest `{}`", name, value)
+            })
+        };
         for token in spec.split_whitespace() {
             let (key, value) = match token.split_once('=') {
                 Some(pair) => pair,
-                None => continue,
+                None => {
+                    return Err(format!(
+                        "profil „{}”: oczekiwano `klucz=wartosc`, jest `{}`",
+                        name, token
+                    ))
+                }
             };
             match key.trim().to_ascii_lowercase().as_str() {
-                "fps" => profile.fps = value.trim().parse().ok(),
-                "quality" | "cq" | "crf" => profile.quality = value.trim().parse().ok(),
-                "width" => profile.width = value.trim().parse().ok(),
-                "height" => profile.height = value.trim().parse().ok(),
-                "codec" => profile.codec = Some(value.trim().to_ascii_lowercase()),
+                "fps" => profile.fps = Some(number(value)?),
+                "quality" | "cq" | "crf" => profile.quality = Some(number(value)?),
+                "width" => profile.width = Some(number(value)?),
+                "height" => profile.height = Some(number(value)?),
+                "codec" => profile.codec = Some(unquote(value).trim().to_ascii_lowercase()),
                 "ten_bit" | "10bit" => {
-                    profile.ten_bit = parse_bool(value);
+                    profile.ten_bit = Some(parse_bool(value).ok_or_else(|| {
+                        format!("profil „{}”: oczekiwano true/false", name)
+                    })?);
                 }
                 other => {
                     return Err(format!(
