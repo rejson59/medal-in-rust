@@ -255,8 +255,9 @@ jobs:
             'BLAD: instalator bez ikony' | Tee-Object -FilePath build-desktop.log -Append
             exit 1
           }
-          Write-Host "instalator: $((Get-Item $setup).Length) B"
-          "instalator: $((Get-Item $setup).Length) B" | Out-File -Append build-desktop.log
+          Copy-Item $setup 'medal-desktop-setup.exe' -Force
+          Write-Host "instalator: $((Get-Item 'medal-desktop-setup.exe').Length) B"
+          "instalator: $((Get-Item 'medal-desktop-setup.exe').Length) B" | Out-File -Append build-desktop.log
 
       - name: Pakuj binarki desktopowe
         shell: pwsh
@@ -274,7 +275,7 @@ jobs:
           name: medal-windows-desktop
           path: |
             medal-windows-desktop.zip
-            dist/medal-desktop-setup.exe
+            medal-desktop-setup.exe
           if-no-files-found: error
 
       - name: Publikuj log do issue

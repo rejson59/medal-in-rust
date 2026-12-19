@@ -98,13 +98,17 @@ jobs:
           Add-Type -AssemblyName System.Drawing
           $icon = [System.Drawing.Icon]::ExtractAssociatedIcon((Resolve-Path $setup))
           if ($null -eq $icon) { throw 'instalator bez ikony' }
+          # Kopia w katalogu glownym: artefakt zachowuje sciezki wzgledne,
+          # a `dist/dist/...` rozjechaloby publikacje wydania.
+          Copy-Item $setup 'medal-desktop-setup.exe' -Force
+          Write-Host "instalator: $((Get-Item 'medal-desktop-setup.exe').Length) B"
 
       - name: Suma kontrolna
         shell: bash
         run: |
           set -euo pipefail
           if [ "${{ runner.os }}" = "Windows" ]; then
-            for file in medal-*.zip dist/medal-desktop-setup.exe; do
+            for file in medal-*.zip medal-desktop-setup.exe; do
               [ -f "$file" ] || continue
               sha256sum "$file" > "$(basename "$file").sha256"
             done
@@ -124,7 +128,7 @@ jobs:
             medal-${{ matrix.slug }}.tar.gz
             medal-${{ matrix.slug }}.zip
             medal-${{ matrix.slug }}.*.sha256
-            dist/medal-desktop-setup.exe
+            medal-desktop-setup.exe
             medal-desktop-setup.exe.sha256
           if-no-files-found: ignore
 
