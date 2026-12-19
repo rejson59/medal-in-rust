@@ -312,6 +312,17 @@ fn align4(value: usize) -> usize {
 /// ```
 fn build_res(resources: &[(u32, u32, u16, Vec<u8>)]) -> Vec<u8> {
     let mut out = Vec::new();
+    // Plik .res zaczyna sie od 32-bajtowego wstepu („magic” + pusty wpis),
+    // ktory czytniki (link.exe, llvm-rc, windres) po prostu pomijaja.
+    // Bez niego linker uznaje plik za uszkodzony (LNK1136).
+    out.extend_from_slice(&0u32.to_le_bytes()); // DataSize = 0
+    out.extend_from_slice(&0x20u32.to_le_bytes()); // HeaderSize = 0x20
+    out.extend_from_slice(&0xFFFFu16.to_le_bytes()); // typ: ordinal 0
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(&0xFFFFu16.to_le_bytes()); // nazwa: ordinal 0
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(&[0u8; 16]); // pusty wpis (suffix + rezerwa)
+    debug_assert_eq!(out.len(), 32);
     for (kind, name, flags, data) in resources {
         let header_start = out.len();
         out.extend_from_slice(&(data.len() as u32).to_le_bytes()); // DataSize
