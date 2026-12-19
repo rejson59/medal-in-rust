@@ -14,6 +14,8 @@ env:
   CARGO_TERM_COLOR: never
   # Numer issue, do którego trafia log nieudanej kompilacji (issue #1).
   LOG_ISSUE: "1"
+  # `gh` w krokach raportujących potrzebuje tokenu w zmiennej środowiskowej.
+  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
 jobs:
   build:
