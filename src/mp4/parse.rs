@@ -427,7 +427,14 @@ impl FragmentParser {
         let mut samples: Vec<SampleView> = Vec::new();
         let mut seq = 0u32;
 
-        for bx in split_boxes(moof) {
+        // `buf` starts with the `moof` box itself: descend into its children.
+        let outer = split_boxes(moof);
+        let children: &[u8] = match outer.first() {
+            Some(bx) if &bx.typ == b"moof" => bx.body,
+            _ => moof,
+        };
+
+        for bx in split_boxes(children) {
             match &bx.typ {
                 b"mfhd" => {
                     seq = be_u32(bx.body, 4).ok_or("mfhd: uszkodzony")?;
@@ -649,6 +656,93 @@ mod tests {
         assert_eq!(&boxes[0].typ, b"ftyp");
         assert_eq!(boxes[0].body.len(), 12);
         assert_eq!(&boxes[1].typ, b"moov");
+    }
+
+    fn be(n: u32) -> Vec<u8> {
+        n.to_be_bytes().to_vec()
+    }
+
+    fn video_info() -> MediaInfo {
+        let mut info = MediaInfo {
+            movie_timescale: 1000,
+            ..Default::default()
+        };
+        info.tracks.push(TrackInfo {
+            id: 1,
+            timescale: 60,
+            handler: *b"vide",
+            stsd: Arc::new(vec![0, 0, 0, 16, b's', b't', b's', b'd', 0, 0, 0, 0, 0, 0, 0, 0]),
+            width: 64,
+            height: 64,
+            sample_rate: 0,
+            channels: 0,
+        });
+        info
+    }
+
+    /// Regression: `parse` must descend into the `moof` box, not treat it as
+    /// the only child. Uses a hand-built moof/traf/tfhd/tfdt/trun + mdat.
+    #[test]
+    fn parses_moof_with_nested_traf() {
+        let mfhd = box_of(b"mfhd", &[0u8, 0, 0, 0, 0, 0, 0, 1]);
+
+        // version/flags = 0x000018: default duration + default size present
+        let mut tfhd_body = vec![0u8, 0, 0, 0x18];
+        tfhd_body.extend_from_slice(&be(1)); // track_id
+        tfhd_body.extend_from_slice(&be(1)); // default_sample_duration
+        tfhd_body.extend_from_slice(&be(4)); // default_sample_size
+        let tfhd = box_of(b"tfhd", &tfhd_body);
+
+        let mut tfdt_body = vec![0u8, 0, 0, 0];
+        tfdt_body.extend_from_slice(&be(0)); // baseMediaDecodeTime
+        let tfdt = box_of(b"tfdt", &tfdt_body);
+
+        // The payload starts right after `moof` + the 8-byte `mdat` header.
+        let traf_len = 8 + tfhd.len() + tfdt.len() + 20;
+        let moof_len = 8 + mfhd.len() + traf_len;
+        let payload_off = moof_len + 8;
+
+        // version/flags = 0x000001: data_offset present
+        let mut trun_body = vec![0u8, 0, 0, 1];
+        trun_body.extend_from_slice(&be(2)); // sample_count
+        trun_body.extend_from_slice(&be(payload_off as u32));
+        let trun = box_of(b"trun", &trun_body);
+
+        let mut traf_body = Vec::new();
+        traf_body.extend_from_slice(&tfhd);
+        traf_body.extend_from_slice(&tfdt);
+        traf_body.extend_from_slice(&trun);
+        let traf = box_of(b"traf", &traf_body);
+
+        let mut moof_body = Vec::new();
+        moof_body.extend_from_slice(&mfhd);
+        moof_body.extend_from_slice(&traf);
+        let moof = box_of(b"moof", &moof_body);
+        assert_eq!(moof.len(), moof_len, "fixture math");
+        assert_eq!(moof_len, 92, "fixture math");
+
+        let mut buf = moof;
+        buf.extend_from_slice(&be(16)); // mdat size (header + 8 bytes)
+        buf.extend_from_slice(b"mdat");
+        buf.extend_from_slice(&[1u8, 2, 3, 4, 5, 6, 7, 8]);
+
+        let info = video_info();
+        let mut parser = FragmentParser::new();
+        let fragment = parser
+            .parse(Arc::new(buf), moof_len, &info)
+            .expect("fragment powinien sie sparsowac");
+
+        assert_eq!(fragment.seq, 1);
+        assert_eq!(fragment.samples.len(), 2);
+        assert!(fragment.key, "pierwsza probka jest sync");
+        assert_eq!(fragment.samples[0].off, payload_off);
+        assert_eq!(fragment.samples[1].off, payload_off + 4);
+        assert_eq!(fragment.samples[1].dts, 1);
+        assert_eq!(
+            fragment.payload(&fragment.samples[0]),
+            Some(&[1u8, 2, 3, 4][..])
+        );
+        assert!((fragment.end - 2.0 / 60.0).abs() < 1e-9);
     }
 
     #[test]
