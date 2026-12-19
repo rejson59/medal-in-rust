@@ -12,9 +12,9 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: never
-  # Numer issue, do którego trafia log nieudanej kompilacji (issue #1).
+  # Numer issue, do którego trafia log nieudanej kompilacji i wynik selftestu.
   LOG_ISSUE: "1"
-  # `gh` w krokach raportujących potrzebuje tokenu w zmiennej środowiskowej.
+  # `gh`/curl w krokach raportujących potrzebują tokenu w zmiennej środowiskowej.
   GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
 jobs:
@@ -57,12 +57,18 @@ jobs:
         shell: bash
         run: |
           {
-            echo "### ❌ \`${{ matrix.os }}\` — build failed (commit \`${GITHUB_SHA:0:8}\`)"
+            echo "### ❌ \`${{ matrix.os }}\` — build/tests failed (commit \`${GITHUB_SHA:0:8}\`)"
             echo '```'
             tail -c 55000 build.log 2>/dev/null || echo "(brak build.log)"
             echo '```'
           } > comment.md
-          gh api -X POST "repos/${GITHUB_REPOSITORY}/issues/${LOG_ISSUE}/comments" -F body=@comment.md
+          jq -n --rawfile body comment.md '{body: $body}' > payload.json
+          curl -sS -X POST \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/issues/${LOG_ISSUE}/comments" \
+            -d @payload.json
 
   selftest:
     name: pipeline selftest (ffmpeg + synthetic source)
@@ -90,6 +96,28 @@ jobs:
         shell: bash
         run: ./target/release/medal doctor 2>&1 | tee -a build.log || true
 
+      - name: Wersja binarki
+        shell: bash
+        run: ./target/release/medal --version
+
+      - name: Zapisz wynik selftestu w issue
+        if: success()
+        shell: bash
+        run: |
+          {
+            echo "### ✅ selftest OK (commit \`${GITHUB_SHA:0:8}\`, ${{ runner.os }})"
+            echo '```'
+            grep -E "^\[selftest\]|^medal selftest" build.log | tail -22 || true
+            echo '```'
+          } > comment.md
+          jq -n --rawfile body comment.md '{body: $body}' > payload.json
+          curl -sS -X POST \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/issues/${LOG_ISSUE}/comments" \
+            -d @payload.json > /dev/null
+
       - name: Publikuj log do issue
         if: failure()
         shell: bash
@@ -100,4 +128,10 @@ jobs:
             tail -c 55000 build.log 2>/dev/null || echo "(brak build.log)"
             echo '```'
           } > comment.md
-          gh api -X POST "repos/${GITHUB_REPOSITORY}/issues/${LOG_ISSUE}/comments" -F body=@comment.md
+          jq -n --rawfile body comment.md '{body: $body}' > payload.json
+          curl -sS -X POST \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/issues/${LOG_ISSUE}/comments" \
+            -d @payload.json
