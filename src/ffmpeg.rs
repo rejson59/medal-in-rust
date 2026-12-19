@@ -188,17 +188,27 @@ impl Ffmpeg {
     }
 
     pub fn has_filter(&self, name: &str) -> bool {
-        let filter_arg = format!("filter={}", name);
+        self.probe("filter", name)
+    }
+
+    fn probe(&self, kind: &str, name: &str) -> bool {
+        let arg = format!("{}={}", kind, name);
         let output = match Command::new(&self.path)
-            .args(["-hide_banner", "-h", filter_arg.as_str()])
+            .args(["-hide_banner", "-h", arg.as_str()])
             .output()
         {
-            Ok(o) => o,
+            Ok(output) => output,
             Err(_) => return false,
         };
         let mut text = String::from_utf8_lossy(&output.stdout).to_string();
         text.push_str(&String::from_utf8_lossy(&output.stderr));
-        !text.contains("Unknown filter") && text.contains(name)
+        !text.contains("Unknown") && text.contains(name)
+    }
+
+    /// Capture devices (x11grab, kmsgrab, avfoundation, dshow, pulse) are
+    /// *demuxers*, not filters — `-h filter=x11grab` reports "Unknown filter".
+    pub fn has_demuxer(&self, name: &str) -> bool {
+        self.probe("demuxer", name)
     }
 
     /// Runs the pipeline that `plan` describes (used by `medal selftest`).
@@ -445,11 +455,20 @@ fn platform_backend(want: &str, auto: bool, ff: &Ffmpeg) -> Result<Backend, Stri
 
 #[cfg(all(unix, not(target_os = "macos")))]
 fn platform_backend(want: &str, auto: bool, ff: &Ffmpeg) -> Result<Backend, String> {
-    let _ = ff;
     if auto || want == "x11grab" || want == "xshm" {
+        if !ff.has_demuxer("x11grab") {
+            return Err(String::from(
+                "ten FFmpeg nie ma wejscia `x11grab` (zainstaluj build z XCB/libxcb)",
+            ));
+        }
         return Ok(Backend::X11Grab);
     }
     if want == "kmsgrab" {
+        if !ff.has_demuxer("kmsgrab") {
+            return Err(String::from(
+                "ten FFmpeg nie ma wejscia `kmsgrab` (wymaga libdrm + uprawnien do /dev/dri)",
+            ));
+        }
         return Ok(Backend::Kmsgrab);
     }
     Err(format!(

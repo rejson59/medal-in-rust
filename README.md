@@ -36,7 +36,7 @@ Bufor jest ograniczony **czasem i bajtami**, więc program nie zje RAM-u, gdy ob
 ## Szybki start
 
 ```bash
-cargo build --release           # ~8 s, jeden plik binarny, zero zależności
+cargo build --release           # jeden plik binarny, zero zależności
 ./target/release/medal doctor    # co wykryto: enkoder GPU, źródło obrazu, filtry
 ./target/release/medal selftest  # test całego pipeline na syntetycznym źródle
 ./target/release/medal run       # start bufora + hotkey

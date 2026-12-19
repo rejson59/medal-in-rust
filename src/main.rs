@@ -269,13 +269,22 @@ fn doctor(cfg: &Config) -> i32 {
         );
     }
 
-    println!("\n  filtry przechwytywania:");
-    for filter in ["ddagrab", "hwmap", "x11grab", "kmsgrab", "avfoundation"] {
-        println!(
-            "    {:<20} {}",
-            filter,
-            if ff.has_filter(filter) { "[ok]" } else { "[--]" }
-        );
+    println!("\n  zrodla obrazu (wejscia / filtry):");
+    for (name, kind) in [
+        ("ddagrab", "filter"),
+        ("hwmap", "filter"),
+        ("x11grab", "demuxer"),
+        ("kmsgrab", "demuxer"),
+        ("avfoundation", "demuxer"),
+        ("dshow", "demuxer"),
+        ("pulse", "demuxer"),
+    ] {
+        let ok = if kind == "filter" {
+            ff.has_filter(name)
+        } else {
+            ff.has_demuxer(name)
+        };
+        println!("    {:<20} {}  ({})", name, if ok { "[ok]" } else { "[--]" }, kind);
     }
 
     match ffmpeg::resolve_encoder(cfg, &ff) {
