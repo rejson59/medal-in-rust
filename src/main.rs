@@ -907,7 +907,7 @@ mod tests {
         .collect();
         let joined = shell_join(&args);
         assert!(joined.starts_with("-hide_banner -i ddagrab="));
-        assert!(joined.contains("\"tytul z spacja\""));
-        assert!(joined.contains("\"c:\\\\temp\\\\clip.mp4\""));
+        assert!(joined.contains(r#""tytul z spacja""#));
+        assert!(joined.contains(r#""c:\\temp\\clip.mp4""#));
     }
 }
