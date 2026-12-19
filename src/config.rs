@@ -57,6 +57,8 @@ pub struct Config {
     /// Optional second input mixed into the clip (microphone).
     /// `auto` picks the default microphone, `none` disables it.
     pub mic_device: String,
+    /// `false` = gra+mikrofon zmiksowane (`amix`), `true` = dwie osobne sciezki.
+    pub audio_separate: bool,
 
     // --- sharing -----------------------------------------------------------
     /// Shell command run after every save; `{file}`, `{thumb}`, `{title}`,
@@ -66,6 +68,8 @@ pub struct Config {
     pub share_webhook: String,
     /// Write a JPEG thumbnail next to every clip.
     pub thumbnail: bool,
+    /// Beep / desktop notification once the clip is written.
+    pub notify: bool,
     /// Open the clip in the system player right after saving.
     pub open_after_save: bool,
     /// Name clips after the foreground window (the game) when no title is given.
@@ -119,9 +123,11 @@ impl Default for Config {
             audio_enabled: true,
             audio_device: String::from("auto"),
             mic_device: String::from("none"),
+            audio_separate: false,
             share_hook: String::new(),
             share_webhook: String::new(),
             thumbnail: true,
+            notify: true,
             open_after_save: false,
             game_detect: true,
             hotkey: String::from("F8"),
@@ -229,6 +235,21 @@ impl Config {
                 self.audio_device = unquote(value);
                 return Ok(());
             }
+            "audio.mix" => {
+                let mode = unquote(value).to_ascii_lowercase();
+                self.audio_separate = matches!(mode.as_str(), "separate" | "split" | "osobno" | "2");
+                if !self.audio_separate && !matches!(mode.as_str(), "mix" | "amix" | "razem" | "1" | "") {
+                    return Err(format!(
+                        "audio.mix = \"{}\" jest nieznany (mix | separate)",
+                        mode
+                    ));
+                }
+                return Ok(());
+            }
+            "audio.separate" => {
+                self.audio_separate = parse_bool(value).ok_or("oczekiwano true/false")?;
+                return Ok(());
+            }
             "hotkey.enabled" => {
                 return Ok(());
             }
@@ -262,6 +283,10 @@ impl Config {
             }
             "share.thumbnail" => {
                 self.thumbnail = parse_bool(value).ok_or("oczekiwano true/false")?;
+                return Ok(());
+            }
+            "share.notify" => {
+                self.notify = parse_bool(value).ok_or("oczekiwano true/false")?;
                 return Ok(());
             }
             "share.open_after" | "share.open_after_save" => {
@@ -330,9 +355,13 @@ impl Config {
             }
             "audio_device" => self.audio_device = unquote(value),
             "mic_device" => self.mic_device = unquote(value),
+            "audio_separate" | "separate_audio" => {
+                self.audio_separate = parse_bool(value).ok_or("oczekiwano true/false")?
+            }
             "share_hook" | "hook" => self.share_hook = unquote(value),
             "share_webhook" | "webhook" => self.share_webhook = unquote(value),
             "thumbnail" => self.thumbnail = parse_bool(value).ok_or("oczekiwano true/false")?,
+            "notify" => self.notify = parse_bool(value).ok_or("oczekiwano true/false")?,
             "open_after_save" => {
                 self.open_after_save = parse_bool(value).ok_or("oczekiwano true/false")?
             }
@@ -452,8 +481,14 @@ impl Config {
         let _ = writeln!(s, "enabled = {}", self.audio_enabled);
         let _ = writeln!(s, "device = \"{}\"", self.audio_device);
         let _ = writeln!(s, "mic_device = \"{}\"", self.mic_device);
+        let _ = writeln!(
+            s,
+            "mix = \"{}\"",
+            if self.audio_separate { "separate" } else { "mix" }
+        );
         s.push_str("\n[share]\n");
         let _ = writeln!(s, "thumbnail = {}", self.thumbnail);
+        let _ = writeln!(s, "notify = {}", self.notify);
         let _ = writeln!(s, "open_after = {}", self.open_after_save);
         let _ = writeln!(s, "game_detect = {}", self.game_detect);
         let _ = writeln!(s, "hook = \"{}\"", self.share_hook);

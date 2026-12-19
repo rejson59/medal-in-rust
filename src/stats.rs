@@ -2,6 +2,7 @@
 //! Everything is lock free (atomics) so the encoder thread never waits on the UI.
 
 use crate::fsutil::{human_bytes, unix_now};
+use crate::progress::Telemetry;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
@@ -16,6 +17,13 @@ pub struct Stats {
     pub last_save_bytes: AtomicU64,
     pub restarts: AtomicU64,
     pub buffer_span_ms: AtomicU64,
+    /// Encoder telemetry (from FFmpeg `-progress`), stored as fixed point.
+    pub enc_fps_x100: AtomicU64,
+    pub enc_speed_x1000: AtomicU64,
+    pub enc_bitrate_kbps: AtomicU64,
+    pub drop_frames: AtomicU64,
+    pub dup_frames: AtomicU64,
+    pub encoded_ms: AtomicU64,
     pub pipeline: Mutex<String>,
 }
 
@@ -32,6 +40,12 @@ impl Stats {
             last_save_bytes: AtomicU64::new(0),
             restarts: AtomicU64::new(0),
             buffer_span_ms: AtomicU64::new(0),
+            enc_fps_x100: AtomicU64::new(0),
+            enc_speed_x1000: AtomicU64::new(0),
+            enc_bitrate_kbps: AtomicU64::new(0),
+            drop_frames: AtomicU64::new(0),
+            dup_frames: AtomicU64::new(0),
+            encoded_ms: AtomicU64::new(0),
             pipeline: Mutex::new(String::new()),
         }
     }
@@ -40,6 +54,38 @@ impl Stats {
         self.fragments.fetch_add(1, Ordering::Relaxed);
         self.bytes.fetch_add(bytes, Ordering::Relaxed);
         self.samples.fetch_add(samples, Ordering::Relaxed);
+    }
+
+    /// Called by the `-progress` watcher thread, ~2x per second.
+    pub fn set_telemetry(&self, telemetry: &Telemetry) {
+        self.enc_fps_x100
+            .store((telemetry.fps.max(0.0) * 100.0) as u64, Ordering::Relaxed);
+        self.enc_speed_x1000.store(
+            (telemetry.speed.max(0.0) * 1000.0) as u64,
+            Ordering::Relaxed,
+        );
+        self.enc_bitrate_kbps
+            .store(telemetry.bitrate_kbps.max(0.0) as u64, Ordering::Relaxed);
+        self.drop_frames
+            .store(telemetry.drop_frames, Ordering::Relaxed);
+        self.dup_frames.store(telemetry.dup_frames, Ordering::Relaxed);
+        self.encoded_ms
+            .store(telemetry.out_time_ms, Ordering::Relaxed);
+    }
+
+    pub fn telemetry_line(&self) -> String {
+        let speed = self.enc_speed_x1000.load(Ordering::Relaxed) as f64 / 1000.0;
+        if speed <= 0.0 {
+            return String::from("brak danych (enkoder dopiero startuje)");
+        }
+        format!(
+            "{:.1} kl./s, zapas {:.2}x, {} kbit/s, drop {} / dup {}",
+            self.enc_fps_x100.load(Ordering::Relaxed) as f64 / 100.0,
+            speed,
+            self.enc_bitrate_kbps.load(Ordering::Relaxed),
+            self.drop_frames.load(Ordering::Relaxed),
+            self.dup_frames.load(Ordering::Relaxed)
+        )
     }
 
     pub fn set_pipeline(&self, text: &str) {
@@ -96,6 +142,11 @@ impl Stats {
         out.push_str(&format!(
             "  restarty enkodera: {}\n",
             self.restarts.load(Ordering::Relaxed)
+        ));
+        out.push_str(&format!("  enkoder          : {}\n", self.telemetry_line()));
+        out.push_str(&format!(
+            "  zakodowany czas  : {:.1}s\n",
+            self.encoded_ms.load(Ordering::Relaxed) as f64 / 1000.0
         ));
         out.push_str(&format!("  pipeline         : {}\n", self.pipeline_text()));
         out

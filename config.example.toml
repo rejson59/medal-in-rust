@@ -35,10 +35,12 @@ enabled = true
 device = "auto"          # auto = pętla systemowa (co gra gra) | none | nazwa urządzenia
                          # Windows: "Stereo Mix", "virtual-audio-capturer", "CABLE Output"
                          # Linux:   "alsa_output...monitor" albo @DEFAULT_MONITOR@
-mic_device = "none"      # auto = domyślny mikrofon | none | nazwa (miks przez amix)
+mic_device = "none"      # auto = domyślny mikrofon | none | nazwa
+mix = "mix"              # mix = jedna ścieżka (amix) | separate = gra i mikrofon osobno
 
 [share]
 thumbnail = true         # miniatura JPEG obok klipu
+notify = true            # sygnał dźwiękowy + toast po zapisie
 open_after = false       # otwórz klip w odtwarzaczu po zapisie
 game_detect = true       # tytuł okna gry jako nazwa klipu
 hook = ""                # polecenie po zapisie; placeholdery:

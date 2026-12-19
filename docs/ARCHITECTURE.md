@@ -171,7 +171,24 @@ nigdy nie psuje zapisanego klipu.
 Windows, `xdotool` na X11, `None` na macOS bez uprawnień Accessibility). Tytuł zastępuje „clip”
 tylko wtedy, gdy użytkownik nie podał nazwy.
 
-## 10. Weryfikacja
+## 10. Telemetria, jedna instancja, porządki w klipach
+
+**Telemetria.** `-progress` pisze do małego pliku w katalogu tymczasowym (`src/progress.rs`),
+a wątek `medal-progress` odpytuje go co 400 ms i wrzuca liczby do atomików w `Stats`.
+Pipe z MP4 zostaje nietknięty, więc pomiar nie kosztuje pipeline'u ani jednego bajtu kopii.
+`medal status` pokazuje wtedy `fps`, `speed` (zapas względem realtime), `drop_frames`/`dup_frames`
+i bitrate — to jest odpowiedź na „czy to zabiera klatki”, a nie szacunek. Ten sam plik czyta
+`medal bench` i `medal setup`, żeby dobrać ustawienia pod zmierzony sprzęt.
+
+**Jedna instancja.** `ipc::serve` binduje port sterowania **synchronicznie**, przed startem
+jakiegokolwiek enkodera. Druga kopia `medal run` dostaje błąd, pyta `STATUS` i kończy się kodem 3
+z podpowiedzią — dwie kopie nigdy nie będą kodować tego samego obrazu.
+
+**Cięcie bez re-encode.** `medal trim` używa `-c copy`, więc przestawia tylko indeksy próbek;
+start ląduje na klatce kluczowej (maks. jeden GOP wcześniej). `rename` przenosi też sidecar i
+miniaturę oraz poprawia `title` w JSON, `rm` usuwa wszystkie trzy pliki razem.
+
+## 11. Weryfikacja
 
 Format został sprawdzony na prawdziwym strumieniu FFmpeg 9.0 (`testsrc2` + `libx264`,
 `-movflags +frag_keyframe+empty_moov+default_base_moof`), a nie tylko „z pamięci”:
@@ -208,7 +225,7 @@ Dwie lekcje z tych przebiegów, obie zapisane w kodzie:
 W repo jest też `medal selftest`, który robi dokładnie to samo na maszynie użytkownika,
 bez potrzeby uruchamiania gry (`--codec hevc|av1` przełącza ścieżkę kodeka).
 
-## 11. Co można poprawić dalej
+## 12. Co można poprawić dalej
 
 * `kmsgrab` + VA-API bez `hwdownload` na Linuksie (pełne GPU→GPU),
 * własny muxer z `sidx`/`mfra`, żeby klipy były też indeksowalne strumieniowo,

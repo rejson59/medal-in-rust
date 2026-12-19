@@ -347,8 +347,33 @@ impl Ffmpeg {
 
     /// Runs the pipeline that `plan` describes (used by `medal selftest`).
     pub fn run_capture(&self, plan: &Plan) -> Result<std::process::Child, String> {
+        self.spawn(plan, None)
+    }
+
+    /// Same, but also asks FFmpeg to dump `-progress` blocks into `progress`
+    /// so the caller can report fps / speed / dropped frames.
+    pub fn run_capture_progress(
+        &self,
+        plan: &Plan,
+        progress: &std::path::Path,
+    ) -> Result<std::process::Child, String> {
+        self.spawn(plan, Some(progress))
+    }
+
+    fn spawn(
+        &self,
+        plan: &Plan,
+        progress: Option<&std::path::Path>,
+    ) -> Result<std::process::Child, String> {
+        let mut args: Vec<String> = Vec::with_capacity(plan.args.len() + 2);
+        if let Some(path) = progress {
+            // Global option: must come before the output, safest at the front.
+            args.push(String::from("-progress"));
+            args.push(path.display().to_string());
+        }
+        args.extend(plan.args.iter().cloned());
         Command::new(&self.path)
-            .args(&plan.args)
+            .args(&args)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
@@ -961,14 +986,20 @@ pub fn build_plan(
         graph.push(format!("[0:v]{}[vout]", vf.join(",")));
         video_map = Some(String::from("[vout]"));
     }
-    let mut audio_map: Option<String> = None;
-    if audio_inputs == 2 {
+    // Two audio inputs can either be mixed into one track or kept apart
+    // (game / microphone), which lets you re-balance them after the fact.
+    let separate_audio = cfg.audio_separate && audio_inputs == 2;
+    let mut audio_maps: Vec<String> = Vec::new();
+    if separate_audio {
+        audio_maps.push(String::from("1:a:0"));
+        audio_maps.push(String::from("2:a:0"));
+    } else if audio_inputs == 2 {
         graph.push(String::from(
             "[1:a][2:a]amix=inputs=2:duration=longest:dropout_transition=0:normalize=0[aout]",
         ));
-        audio_map = Some(String::from("[aout]"));
+        audio_maps.push(String::from("[aout]"));
     } else if audio_inputs == 1 {
-        audio_map = Some(String::from("1:a:0"));
+        audio_maps.push(String::from("1:a:0"));
     }
 
     if !graph.is_empty() {
@@ -982,7 +1013,7 @@ pub fn build_plan(
             a.pair("-map", "0:v:0");
         }
     }
-    if let Some(label) = &audio_map {
+    for label in &audio_maps {
         a.pair("-map", label.clone());
     }
 
@@ -995,7 +1026,7 @@ pub fn build_plan(
     for arg in encoder.video_args(cfg, gop, deep) {
         a.a(arg);
     }
-    if audio_map.is_some() {
+    if !audio_maps.is_empty() {
         a.pair("-c:a", "aac");
         a.pair("-b:a", "192k");
         a.pair("-ar", "48000");
@@ -1026,10 +1057,12 @@ pub fn build_plan(
         cfg.fps,
         cfg.quality,
         gop,
-        if audio_map.is_some() {
-            selection.describe()
-        } else {
+        if audio_maps.is_empty() {
             String::from("nie")
+        } else if separate_audio {
+            format!("{} (2 osobne sciezki)", selection.describe())
+        } else {
+            selection.describe()
         }
     );
 
@@ -1037,7 +1070,7 @@ pub fn build_plan(
         args: a.0,
         encoder,
         backend,
-        audio: audio_map.is_some(),
+        audio: !audio_maps.is_empty(),
         summary,
     })
 }

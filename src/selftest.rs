@@ -62,8 +62,21 @@ fn tail_text(tail: &Arc<Mutex<VecDeque<String>>>) -> String {
 /// Runs one pipeline until `target_secs` of media is buffered (or the wall
 /// clock runs out) and returns what landed in the ring.
 pub fn capture(ff: &Ffmpeg, plan: &Plan, target_secs: f64) -> Result<Capture, String> {
+    capture_with_progress(ff, plan, target_secs, None)
+}
+
+/// Same as [`capture`], optionally collecting FFmpeg `-progress` telemetry.
+pub fn capture_with_progress(
+    ff: &Ffmpeg,
+    plan: &Plan,
+    target_secs: f64,
+    progress: Option<&std::path::Path>,
+) -> Result<Capture, String> {
     let started = Instant::now();
-    let mut child = ff.run_capture(plan)?;
+    let mut child = match progress {
+        Some(path) => ff.run_capture_progress(plan, path)?,
+        None => ff.run_capture(plan)?,
+    };
     let stdout = child
         .stdout
         .take()

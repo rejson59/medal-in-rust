@@ -21,6 +21,7 @@ F8  ->  clips/2026-12-19_18-30-05_ace-1v5.mp4      (~40-150 ms)
 | Zapis klipu = ponowne kodowanie = lagi | Klip jest **remuxowany** z już zakodowanych pakietów, wyrównany do klatki kluczowej. Zero dekodowania, zero enkodowania. |
 | Blokada wątku gry przy zapisie | Wątek czytający tylko dopisuje `Arc`-y do pierścienia; zapis dzieje się w tle, a zrzut bufora to klon wskaźników (mikrosekundy). |
 | Stały bitrate = rozmazany ruch | Tryb **stałej jakości** (`-rc vbr -cq 21` / `-qp` / `-crf`) — scena z akcją nie zamienia się w papkę. |
+| „Czy to na pewno nie zabiera klatek?” | Enkoder raportuje się sam: `-progress` daje fps, `speed` i `drop_frames`, widoczne w `medal status` i `medal bench`. Zero zgadywania. |
 | H.264 marnuje bitrate | Wybór kodeka: `--codec hevc` lub `--codec av1` (+ `--ten-bit`) — ta sama jakość przy ~30-50% mniejszym pliku, czyli dłuższy bufor w tym samym RAM. |
 | B-frames i długi GOP utrudniają cięcie | `-bf 0`, GOP = 2 s, `-forced-idr 1` — każdy fragment zaczyna się od IDR, więc cięcie jest natychmiastowe i dokładne. |
 
@@ -38,6 +39,7 @@ Bufor jest ograniczony **czasem i bajtami**, więc program nie zje RAM-u, gdy ob
 
 ```bash
 cargo build --release            # jeden plik binarny, zero zależności
+./target/release/medal setup      # zmierz sprzęt i zapisz dopasowany medal.toml
 ./target/release/medal doctor     # enkoder GPU, źródło obrazu, audio, filtry
 ./target/release/medal selftest   # test pipeline'u na syntetycznym źródle
 ./target/release/medal bench      # ile zapasu ma enkoder + ile RAM zje bufor
@@ -55,11 +57,29 @@ medal open                              # otwórz ostatni klip w odtwarzaczu
 medal stop                              # czyste zamknięcie
 ```
 
+Po zapisie dostajesz sygnał dźwiękowy (i toast na Linuksie/macOS), a `medal autostart on`
+wrzuca bufor do autostartu systemu — `medal run` nie trzeba już pamiętać. Druga kopia
+`medal run` odmówi startu, żeby nie dublować obciążenia enkodera.
+
 Dźwięk działa od razu: `audio.device = "auto"` wybiera pętlę systemową (co gra gra),
 `--mic auto` dokłada mikrofon zmiksowany przez `amix`. Nagłówek klipu bierze się z okna gry
 (`game_detect`), więc plik nazywa się np. `2026-12-19_18-30-05_Elden Ring.mp4`.
 
 Konfiguracja: `medal config` tworzy `medal.toml`, potem `medal run`.
+
+## Klipy: lista, cięcie, porządki
+
+```bash
+medal clips                       # tabela: data, długość, rozmiar, tytuł, gra
+medal clips --json                # to samo dla skryptów
+medal open 2                      # otwórz drugi klip w systemowym odtwarzaczu
+medal trim 1 --from 3 --to 12     # wytnij 3-12 s bez ponownego kodowania
+medal rename 1 "ace 1v5"          # zmiana nazwy (data zostaje, tytuł się zmienia)
+medal rm 3                        # usuwa klip + metadane + miniaturę
+```
+
+`trim` to strumieniowe kopiowanie (`-c copy`), więc trwa milisekundy i nie rusza jakości;
+cięcie ląduje na najbliższej klatce kluczowej (maksymalnie jeden GOP wcześniej).
 
 ## Konfiguracja (`medal.toml`)
 
@@ -88,9 +108,11 @@ max_bitrate_kbps = 0     # 0 = bez limitu (tylko stała jakość)
 enabled = true
 device = "auto"          # auto = pętla systemowa | none | nazwa urządzenia (dshow/pulse)
 mic_device = "none"      # auto = domyślny mikrofon | none | nazwa urządzenia
+mix = "mix"              # mix = jedna ścieżka (amix) | separate = gra i mikrofon osobno
 
 [share]
 thumbnail = true         # miniatura JPEG obok klipu
+notify = true            # sygnał dźwiękowy + toast po zapisie
 open_after = false       # otwórz klip po zapisie
 game_detect = true       # nazwa klipu z tytułu okna gry
 hook = ""                # np. "scp {file} serwer:~/klipy/"  ({file} {thumb} {title} {seconds} {game})
@@ -150,7 +172,11 @@ pod skrót w menedżerze okien). **Wayland**: `auto` wybierze `kmsgrab` gdy nie 
 `capture_backend = "custom"` + `capture.custom_args` z własnym helperem (np. `wf-recorder`).
 Natywny backend xdg-desktop-portal/PipeWire jest w roadmapie.
 
-**macOS** — `avfoundation` + VideoToolbox, sterowanie przez `medal save`.
+**macOS** — `avfoundation` + VideoToolbox, sterowanie przez `medal save`; autostart przez
+`~/Library/LaunchAgents/pl.medal.clipper.plist` (`medal autostart on`).
+
+Autostart: Windows `HKCU\...\Run` (uruchamiane zminimalizowane), Linux
+`~/.config/autostart/medal.desktop`, macOS LaunchAgent.
 
 ## Diagnostyka
 
@@ -159,7 +185,7 @@ medal doctor     # enkodery GPU (H.264/HEVC/AV1), filtry, źródła, audio, szac
 medal selftest   # syntetyczne 720p60 -> bufor -> klip -> ponowny parse pliku
 medal bench      # realny zapas enkodera (x realtime), bitrate, RAM bufora, czas zapisu
 medal audio      # urządzenia audio: pętla systemowa vs mikrofony
-medal status     # na żywo: kbit/s, zajętość bufora, czas ostatniego zapisu
+medal status     # na żywo: fps enkodera, zapas (speed), drop_frames, bitrate, bufor
 ```
 
 `selftest` nie potrzebuje gry: generuje obraz, przetwarza go całym pipeline'em i sprawdza, czy
@@ -195,9 +221,12 @@ przy Twoich ustawieniach i ile trwa zapis klipu.
 - [x] hook po zapisie (webhook Discorda / dowolne polecenie)
 - [x] `medal bench` — pomiar zapasu enkodera i RAM-u bufora
 - [x] `capture_backend = "custom"` (furtka dla Wayland/PipeWire)
+- [x] telemetria `-progress`: fps / speed / drop_frames w `status` i `bench`
+- [x] jedna instancja, autostart z systemem, sygnał dźwiękowy po zapisie
+- [x] osobne ścieżki audio (`audio.mix = "separate"`, `--separate-audio`)
+- [x] `medal setup`, `medal trim`, `medal rm`, `medal rename`, `clips --json`
 - [ ] natywny backend `xdg-desktop-portal` (Wayland bez helperów)
-- [ ] zapis audio w dwóch ścieżkach (gra/mikrofon osobno) do późniejszego miksowania
-- [ ] podgląd/edycja klipu w terminalu (przycinanie bez re-encode)
+- [ ] interaktywny podgląd klipu w terminalu (TUI)
 
 ## Licencja
 

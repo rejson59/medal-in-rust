@@ -108,6 +108,25 @@ jobs:
         shell: bash
         run: ./target/release/medal bench --seconds 5 2>&1 | tee -a build.log || true
 
+      - name: Setup (auto-dopasowanie konfiguracji)
+        shell: bash
+        run: |
+          set -o pipefail
+          ./target/release/medal setup --force 2>&1 | tee -a build.log
+
+      - name: Trim klipu bez re-encode + lista JSON
+        shell: bash
+        run: |
+          set -o pipefail
+          ./target/release/medal clips --json | tee -a build.log
+          ./target/release/medal trim /tmp/medal-selftest/selftest.mp4 --from 1 --to 3 2>&1 | tee -a build.log
+          test -s /tmp/medal-selftest/selftest_trim-1-3.mp4
+          ls -l /tmp/medal-selftest/
+
+      - name: Autostart (tylko status)
+        shell: bash
+        run: ./target/release/medal autostart status 2>&1 | tee -a build.log
+
       - name: Diagnostyka
         shell: bash
         run: ./target/release/medal doctor 2>&1 | tee -a build.log || true

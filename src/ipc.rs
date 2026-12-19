@@ -16,30 +16,36 @@ pub enum Command {
     Restart,
 }
 
-pub fn serve(cfg: Arc<Config>, shared: Arc<Shared>, tx: Sender<Command>) {
-    let _ = thread::Builder::new()
+pub fn serve(
+    cfg: Arc<Config>,
+    shared: Arc<Shared>,
+    tx: Sender<Command>,
+) -> Result<(), String> {
+    let addr = format!("127.0.0.1:{}", cfg.control_port);
+    // Bind here (not in the thread) so a second `medal run` fails loudly
+    // instead of silently running a duplicate capture pipeline.
+    let listener = TcpListener::bind(&addr).map_err(|e| {
+        format!(
+            "nie moge zajac portu {} ({}). Inne `medal run` juz dziala?",
+            addr, e
+        )
+    })?;
+    thread::Builder::new()
         .name(String::from("medal-ipc"))
         .spawn(move || {
-            let addr = format!("127.0.0.1:{}", cfg.control_port);
-            let listener = match TcpListener::bind(&addr) {
-                Ok(l) => l,
-                Err(e) => {
-                    eprintln!(
-                        "[medal] nie moge otworzyc portu {} ({}).\n\
-                         [medal] zmien `control.port` w medal.toml — sterowanie TCP wylaczone.",
-                        addr, e
-                    );
-                    return;
-                }
-            };
-            println!("[medal] sterowanie: tcp {} (medal save / status / stop)", addr);
+            println!(
+                "[medal] sterowanie: tcp {} (medal save / status / stop)",
+                addr
+            );
             for stream in listener.incoming() {
                 match stream {
                     Ok(client) => handle(client, &cfg, &shared, &tx),
                     Err(_) => continue,
                 }
             }
-        });
+        })
+        .map_err(|e| format!("nie moge uruchomic watku sterowania: {}", e))?;
+    Ok(())
 }
 
 fn handle(mut stream: TcpStream, cfg: &Config, shared: &Arc<Shared>, tx: &Sender<Command>) {

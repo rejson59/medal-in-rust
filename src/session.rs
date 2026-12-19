@@ -315,13 +315,22 @@ struct Pipeline {
     child: Child,
     reader: thread::JoinHandle<()>,
     stderr: thread::JoinHandle<()>,
+    progress: Option<thread::JoinHandle<()>>,
+    alive: Arc<AtomicBool>,
     tail: Arc<Mutex<VecDeque<String>>>,
 }
 
 impl Pipeline {
     fn start(ff: &Ffmpeg, plan: &Plan, shared: &Arc<Shared>) -> Result<Pipeline, String> {
+        // `-progress` lands in a tiny file; the MP4 pipe stays untouched.
+        let progress_path = crate::progress::progress_path();
+        let _ = std::fs::remove_file(&progress_path);
+        let mut args: Vec<String> = Vec::with_capacity(plan.args.len() + 2);
+        args.push(String::from("-progress"));
+        args.push(progress_path.display().to_string());
+        args.extend(plan.args.iter().cloned());
         let mut child = Command::new(&ff.path)
-            .args(&plan.args)
+            .args(&args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -349,10 +358,31 @@ impl Pipeline {
             .spawn(move || stderr_loop(stderr, tail_thread))
             .map_err(|e| format!("nie moge uruchomic watku logow: {}", e))?;
 
+        let alive = Arc::new(AtomicBool::new(true));
+        let progress = {
+            let flag = Arc::clone(&alive);
+            let stats = Arc::clone(&shared.stats);
+            let path = progress_path.clone();
+            thread::Builder::new()
+                .name(String::from("medal-progress"))
+                .spawn(move || {
+                    while flag.load(Ordering::Relaxed) {
+                        if let Some(telemetry) = crate::progress::read(&path) {
+                            stats.set_telemetry(&telemetry);
+                        }
+                        thread::sleep(Duration::from_millis(400));
+                    }
+                    let _ = std::fs::remove_file(&path);
+                })
+                .ok()
+        };
+
         Ok(Pipeline {
             child,
             reader,
             stderr,
+            progress,
+            alive,
             tail,
         })
     }
@@ -360,8 +390,12 @@ impl Pipeline {
     fn stop(mut self) -> Vec<String> {
         let _ = self.child.kill();
         let _ = self.child.wait();
+        self.alive.store(false, Ordering::Relaxed);
         let _ = self.reader.join();
         let _ = self.stderr.join();
+        if let Some(progress) = self.progress.take() {
+            let _ = progress.join();
+        }
         match self.tail.lock() {
             Ok(guard) => guard.iter().cloned().collect(),
             Err(_) => Vec::new(),
@@ -431,7 +465,25 @@ pub fn run(cfg: Config) -> i32 {
     // Never let the channel disconnect just because the control thread failed
     // to start: that would look like a `quit` command to the main loop.
     let _keepalive = tx.clone();
-    ipc::serve(Arc::clone(&cfg), Arc::clone(&shared), tx);
+    if let Err(e) = ipc::serve(Arc::clone(&cfg), Arc::clone(&shared), tx) {
+        eprintln!("[medal] {}", e);
+        let token = if cfg.control_token.is_empty() {
+            String::from("-")
+        } else {
+            cfg.control_token.clone()
+        };
+        match ipc::request(cfg.control_port, &format!("STATUS {}", token)) {
+            Ok(reply) if reply.starts_with("medal") || reply.starts_with("OK") => {
+                eprintln!(
+                    "[medal] medal juz dziala — uzyj `medal save`, `medal status` albo `medal stop`.\n\
+                     [medal] druga kopia tylko dublowalaby obciazenie enkodera."
+                );
+            }
+            Ok(_) => eprintln!("[medal] port zajmuje inny program — zmien `control.port` w medal.toml"),
+            Err(_) => eprintln!("[medal] port jest zajety, ale nie odpowiada po naszemu"),
+        }
+        return 3;
+    }
     hotkey::spawn(Arc::clone(&cfg), Arc::clone(&shared));
     crate::signals::install();
 
@@ -442,6 +494,7 @@ pub fn run(cfg: Config) -> i32 {
             return 2;
         }
     };
+    println!("[medal] hotkey: {} | `medal save` | `medal status` | `medal stop`", cfg.hotkey);
     println!(
         "[medal] bufor: {:.0}s, ~{} RAM (tylko skompresowane pakiety)",
         cfg.buffer_seconds,

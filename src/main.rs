@@ -5,6 +5,7 @@
 //! ever decoded, copied through user space, or re-encoded to make a clip.
 
 mod audio;
+mod autostart;
 mod bench;
 mod cli;
 mod config;
@@ -14,9 +15,12 @@ mod game;
 mod hotkey;
 mod ipc;
 mod mp4;
+mod notify;
+mod progress;
 mod ring;
 mod selftest;
 mod session;
+mod setup;
 mod share;
 mod signals;
 mod stats;
@@ -42,6 +46,10 @@ POLECENIA:
   clips          lista zapisanych klipow
   open [nr]      otworz klip (domyslnie ostatni) w systemowym odtwarzaczu
   audio          lista urzadzen audio (petla systemowa + mikrofony)
+  setup          zmierz sprzet i zapisz dopasowany medal.toml (--force nadpisuje)
+  autostart      on|off|status — uruchamiaj bufor razem z systemem
+  trim           przytnij klip bez ponownego kodowania
+  rm / rename    usun / zmien nazwe klipu
   config         zapisz domyslny medal.toml
 
 OPCJE:
@@ -54,6 +62,10 @@ OPCJE:
       --mic <nazwa>       auto|none|<nazwa urzadzenia>
       --audio <nazwa>     auto|none|<nazwa petli systemowej>
       --no-audio          nagrywaj bez dzwieku
+      --separate-audio  gra i mikrofon jako dwie osobne sciezki
+      --from <sek>      trim: poczatek wycinka
+      --to <sek>        trim: koniec wycinka
+      --json            clips: wynik w JSON
       --backend <nazwa>   auto|ddagrab|gdigrab|x11grab|kmsgrab|custom
       --fps <n>           liczba klatek na sekunde przechwytywania
       --buffer <sek>      okno bufora powtorki
@@ -71,7 +83,10 @@ PRZYKLADY:
   medal run --audio auto --mic auto
   medal save --seconds 20 --title \"ace 1v5\"
   medal bench
+  medal setup
   medal clips
+  medal trim 1 --from 3 --to 12
+  medal rename 1 \"ace 1v5\"
   medal open 1
   medal doctor
 ";
@@ -112,9 +127,20 @@ fn run(argv: &[String]) -> i32 {
         "restart" => simple_command(&cfg, "RESTART"),
         "doctor" | "check" | "diagnose" => doctor(&cfg),
         "bench" | "benchmark" => bench::run(&cfg, args.seconds.unwrap_or(15.0)),
-        "clips" | "list" | "library" => clips_command(&cfg),
+        "clips" | "list" | "library" => clips_command(&cfg, &args),
+        "trim" | "cut" => trim_command(&cfg, &args),
+        "rm" | "remove" | "delete" => rm_command(&cfg, &args),
+        "rename" | "mv" | "title" => rename_command(&cfg, &args),
+        "setup" | "wizard" => {
+            let path = args
+                .config
+                .clone()
+                .unwrap_or_else(|| std::path::PathBuf::from("medal.toml"));
+            setup::run(&cfg, &path, args.force)
+        }
         "open" | "show" | "play" => open_command(&cfg, &args),
         "audio" | "audio-devices" | "devices" => audio_command(&cfg),
+        "autostart" => autostart_command(&args),
         "selftest" | "test" => selftest::run(&cfg),
         "config" | "init" => write_default_config(&cfg, args.config.as_deref()),
         "version" => {
@@ -175,6 +201,9 @@ fn apply_overrides(cfg: &mut Config, args: &cli::Args) {
     }
     if args.no_audio {
         cfg.audio_enabled = false;
+    }
+    if args.separate_audio {
+        cfg.audio_separate = true;
     }
     if let Some(v) = args.backend.clone() {
         cfg.capture_backend = v;
@@ -269,7 +298,32 @@ fn simple_command(cfg: &Config, command: &str) -> i32 {
     }
 }
 
-fn clips_command(cfg: &Config) -> i32 {
+fn autostart_command(args: &cli::Args) -> i32 {
+    let request = args.positional.first().map(|s| s.as_str()).unwrap_or("status");
+    let mode = match autostart::Mode::parse(request) {
+        Some(mode) => mode,
+        None => {
+            eprintln!("medal: nieznany tryb „{}” (on | off | status)", request);
+            return 2;
+        }
+    };
+    match autostart::apply(mode) {
+        Ok(message) => {
+            println!("{}", message);
+            0
+        }
+        Err(e) => {
+            eprintln!("medal: {}", e);
+            1
+        }
+    }
+}
+
+fn clips_command(cfg: &Config, args: &cli::Args) -> i32 {
+    if args.json {
+        println!("{}", share::clips_json(cfg));
+        return 0;
+    }
     let clips = share::list_clips(cfg);
     if clips.is_empty() {
         println!("brak klipow w {}", cfg.output_dir.display());
@@ -298,6 +352,97 @@ fn clips_command(cfg: &Config) -> i32 {
         );
     }
     0
+}
+
+fn trim_command(cfg: &Config, args: &cli::Args) -> i32 {
+    let request = args
+        .positional
+        .first()
+        .cloned()
+        .unwrap_or_else(|| String::from("last"));
+    let source = match share::resolve_clip(cfg, &request) {
+        Ok(path) => path,
+        Err(e) => {
+            eprintln!("medal: {}", e);
+            return 1;
+        }
+    };
+    let ff = match ffmpeg::Ffmpeg::detect(cfg) {
+        Ok(ff) => ff,
+        Err(e) => {
+            eprintln!("medal: {}", e);
+            return 2;
+        }
+    };
+    let from = args.from.unwrap_or(0.0);
+    match share::trim(&ff, &source, from, args.to, args.title.as_deref()) {
+        Ok(path) => {
+            println!("przycieto: {}", path.display());
+            0
+        }
+        Err(e) => {
+            eprintln!("medal: {}", e);
+            1
+        }
+    }
+}
+
+fn rm_command(cfg: &Config, args: &cli::Args) -> i32 {
+    let request = args
+        .positional
+        .first()
+        .cloned()
+        .unwrap_or_else(|| String::from("last"));
+    let path = match share::resolve_clip(cfg, &request) {
+        Ok(path) => path,
+        Err(e) => {
+            eprintln!("medal: {}", e);
+            return 1;
+        }
+    };
+    match share::remove_clip(&path) {
+        Ok(()) => {
+            println!("usunieto: {}", path.display());
+            0
+        }
+        Err(e) => {
+            eprintln!("medal: {}", e);
+            1
+        }
+    }
+}
+
+fn rename_command(cfg: &Config, args: &cli::Args) -> i32 {
+    let request = args
+        .positional
+        .first()
+        .cloned()
+        .unwrap_or_else(|| String::from("last"));
+    let title = match &args.title {
+        Some(title) => title.clone(),
+        None => args.positional.iter().skip(1).cloned().collect::<Vec<String>>().join(" "),
+    };
+    if title.trim().is_empty() {
+        eprintln!("medal: podaj nowa nazwe, np. `medal rename 1 \"ace 1v5\"`");
+        return 2;
+    }
+    let path = match share::resolve_clip(cfg, &request) {
+        Ok(path) => path,
+        Err(e) => {
+            eprintln!("medal: {}", e);
+            return 1;
+        }
+    };
+    match share::rename_clip(&path, &title) {
+        Ok(path) => {
+            println!("zmieniono nazwe: {}", path.display());
+            0
+        }
+        Err(e) => {
+            eprintln!("medal: {}", e);
+            1
+        }
+    }
 }
 
 fn open_command(cfg: &Config, args: &cli::Args) -> i32 {

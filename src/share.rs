@@ -209,6 +209,16 @@ pub fn after_save(cfg: &Config, ff: &Ffmpeg, clip: &SavedClip) -> Vec<String> {
         }
     }
 
+    if cfg.notify {
+        let detail = format!(
+            "{} — {:.0}s, {}",
+            clip.title,
+            clip.seconds,
+            fsutil::human_bytes(clip.bytes)
+        );
+        crate::notify::clip_saved("Klip zapisany", &detail);
+    }
+
     if cfg.open_after_save {
         match open_path(clip.path) {
             Ok(()) => log.push(String::from("otwarto w odtwarzaczu")),
@@ -355,6 +365,175 @@ pub fn parse_index(text: &str, count: usize) -> Option<usize> {
     } else {
         Some(index - 1)
     }
+}
+
+// ---------------------------------------------------------------------------
+// clip management
+// ---------------------------------------------------------------------------
+
+fn looks_like_path(text: &str) -> bool {
+    text.contains('/') || text.contains('\\') || text.to_ascii_lowercase().ends_with(".mp4")
+}
+
+/// Resolves `last`, an index (`1`), or a filesystem path into a real clip.
+pub fn resolve_clip(cfg: &Config, request: &str) -> Result<PathBuf, String> {
+    let trimmed = request.trim();
+    if looks_like_path(trimmed) {
+        let path = PathBuf::from(trimmed);
+        return if path.is_file() {
+            Ok(path)
+        } else {
+            Err(format!("nie ma pliku {}", trimmed))
+        };
+    }
+    let clips = list_clips(cfg);
+    if clips.is_empty() {
+        return Err(format!("brak klipow w {}", cfg.output_dir.display()));
+    }
+    match parse_index(trimmed, clips.len()) {
+        Some(index) => Ok(clips[index].path.clone()),
+        None => Err(format!("nie ma klipu „{}” (1..{})", trimmed, clips.len())),
+    }
+}
+
+/// Cuts `[from, to)` out of a saved clip. Stream copy: no re-encode, so the
+/// cut snaps to the nearest keyframe (at most one GOP earlier).
+pub fn trim(
+    ff: &Ffmpeg,
+    source: &Path,
+    from: f64,
+    to: Option<f64>,
+    title: Option<&str>,
+) -> Result<PathBuf, String> {
+    let from = from.max(0.0);
+    let duration = match to {
+        Some(end) if end > from => Some(end - from),
+        Some(_) => return Err(String::from("`--to` musi byc wieksze od `--from`")),
+        None => None,
+    };
+    let stem = source
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().to_string())
+        .unwrap_or_else(|| String::from("clip"));
+    let suffix = match title {
+        Some(title) => fsutil::sanitize_title(title),
+        None => match duration {
+            Some(duration) => format!("trim-{:.0}-{:.0}", from, from + duration),
+            None => format!("trim-od-{:.0}", from),
+        },
+    };
+    let out = source.with_file_name(format!("{}_{}.mp4", stem, suffix));
+    let mut command = Command::new(&ff.path);
+    command.args(["-hide_banner", "-v", "error", "-y", "-nostdin"]);
+    if from > 0.0 {
+        command.arg("-ss").arg(format!("{:.3}", from));
+    }
+    command.arg("-i").arg(source);
+    if let Some(duration) = duration {
+        command.arg("-t").arg(format!("{:.3}", duration));
+    }
+    command.args(["-map", "0", "-c", "copy", "-movflags", "+faststart"]);
+    command.arg(&out);
+    let output = command
+        .output()
+        .map_err(|e| format!("nie mozna uruchomic FFmpeg: {}", e))?;
+    if !output.status.success() {
+        let err = String::from_utf8_lossy(&output.stderr);
+        let short: String = err.trim().chars().take(200).collect();
+        return Err(format!("ciecie nie powiodlo sie: {}", short));
+    }
+    Ok(out)
+}
+
+/// Deletes the clip together with its sidecar and thumbnail.
+pub fn remove_clip(path: &Path) -> Result<(), String> {
+    for candidate in [
+        path.to_path_buf(),
+        sidecar_path(path),
+        thumbnail_path(path),
+    ] {
+        if candidate.exists() {
+            std::fs::remove_file(&candidate)
+                .map_err(|e| format!("nie moge usunac {}: {}", candidate.display(), e))?;
+        }
+    }
+    Ok(())
+}
+
+fn patch_sidecar_title(sidecar: &Path, title: &str) {
+    let text = match std::fs::read_to_string(sidecar) {
+        Ok(text) => text,
+        Err(_) => return,
+    };
+    let mut out = String::with_capacity(text.len() + 16);
+    for line in text.lines() {
+        if line.trim_start().starts_with("\"title\":") {
+            out.push_str(&format!("  \"title\": \"{}\",", json_escape(title)));
+        } else {
+            out.push_str(line);
+        }
+        out.push('\n');
+    }
+    let _ = std::fs::write(sidecar, out);
+}
+
+/// Renames a clip (keeping its timestamp prefix) and its sidecar/thumbnail.
+pub fn rename_clip(path: &Path, new_title: &str) -> Result<PathBuf, String> {
+    let title = new_title.trim();
+    if title.is_empty() {
+        return Err(String::from("pusta nazwa klipu"));
+    }
+    let safe = fsutil::sanitize_title(title);
+    let stem = path
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().to_string())
+        .unwrap_or_else(|| String::from("clip"));
+    // "2026-12-19_18-30-05_stary tytul" -> keep date + time, swap the title.
+    let parts: Vec<&str> = stem.splitn(3, '_').collect();
+    let new_stem = if parts.len() == 3 {
+        format!("{}_{}_{}", parts[0], parts[1], safe)
+    } else {
+        format!("{}_{}", stem, safe)
+    };
+    let new_path = path.with_file_name(format!("{}.mp4", new_stem));
+    if new_path.exists() {
+        return Err(format!("{} juz istnieje", new_path.display()));
+    }
+    std::fs::rename(path, &new_path)
+        .map_err(|e| format!("nie moge zmienic nazwy: {}", e))?;
+    let old_sidecar = sidecar_path(path);
+    let new_sidecar = sidecar_path(&new_path);
+    if old_sidecar.exists() {
+        let _ = std::fs::rename(&old_sidecar, &new_sidecar);
+    }
+    let old_thumb = thumbnail_path(path);
+    if old_thumb.exists() {
+        let _ = std::fs::rename(&old_thumb, thumbnail_path(&new_path));
+    }
+    patch_sidecar_title(&new_sidecar, title);
+    Ok(new_path)
+}
+
+/// Machine readable library listing (`medal clips --json`).
+pub fn clips_json(cfg: &Config) -> String {
+    let mut out = String::from("[");
+    for (index, clip) in list_clips(cfg).iter().enumerate() {
+        if index > 0 {
+            out.push(',');
+        }
+        out.push_str(&format!(
+            "{{\"file\": \"{}\",\"path\": \"{}\",\"title\": \"{}\",\"game\": \"{}\",\"seconds\": {:.3},\"bytes\": {},\"created\": \"{}\"}}",
+            json_escape(&file_name(&clip.path)),
+            json_escape(&clip.path.display().to_string()),
+            json_escape(&clip.title),
+            json_escape(&clip.game),
+            clip.seconds,
+            clip.bytes,
+            json_escape(&clip.created),
+        ));
+    }
+    out.push(']');
+    out
 }
 
 #[cfg(test)]

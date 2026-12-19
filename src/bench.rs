@@ -48,7 +48,9 @@ pub fn run(cfg: &Config, seconds: f64) -> i32 {
 
     let target = seconds.clamp(5.0, 120.0);
     println!("[bench] nagrywam {:.0}s materialu syntetycznego...", target);
-    let capture = match selftest::capture(&ff, &plan, target) {
+    let progress_path = crate::progress::progress_path();
+    let _ = std::fs::remove_file(&progress_path);
+    let capture = match selftest::capture_with_progress(&ff, &plan, target, Some(&progress_path)) {
         Ok(capture) => capture,
         Err(e) => {
             eprintln!("[bench] {}", e);
@@ -56,6 +58,7 @@ pub fn run(cfg: &Config, seconds: f64) -> i32 {
         }
     };
 
+    let telemetry = crate::progress::read(&progress_path);
     let wall_seconds = (capture.wall_ms as f64 / 1000.0).max(0.001);
     let media_seconds = capture.media_seconds.max(0.001);
     let realtime_factor = media_seconds / wall_seconds;
@@ -72,6 +75,13 @@ pub fn run(cfg: &Config, seconds: f64) -> i32 {
     println!("[bench] material        : {:.2}s w {:.2}s czasu rzeczywistego", media_seconds, wall_seconds);
     println!("[bench] predkosc        : {:.2}x realtime ({:.0} kl./s przy {} fps)", realtime_factor, encode_fps, bench_cfg.fps);
     println!("[bench] bitrate         : {}", human_rate(bitrate_mbps));
+    match telemetry {
+        Some(t) => println!(
+            "[bench] ffmpeg          : {:.1} kl./s, speed {:.2}x, drop {} / dup {} klatek",
+            t.fps, t.speed, t.drop_frames, t.dup_frames
+        ),
+        None => println!("[bench] ffmpeg          : brak telemetrii (starszy FFmpeg?)"),
+    }
     println!(
         "[bench] bufor {:.0}s      : {} (limit {})",
         bench_cfg.buffer_seconds,
@@ -132,6 +142,15 @@ pub fn run(cfg: &Config, seconds: f64) -> i32 {
             realtime_factor
         );
         warnings += 1;
+    }
+    if let Some(t) = telemetry {
+        if t.drop_frames > 0 {
+            println!(
+                "[bench] UWAGA: ffmpeg zaraportowal {} porzuconych klatek — to jest realny spadek plynnosci.",
+                t.drop_frames
+            );
+            warnings += 1;
+        }
     }
     if !fits {
         let suggested = (cap_bytes as f64 / (capture.bytes as f64 / media_seconds)).floor();
