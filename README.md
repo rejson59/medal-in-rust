@@ -119,6 +119,23 @@ medal rm 3                        # usuwa klip + metadane + miniaturę
 `trim` to strumieniowe kopiowanie (`-c copy`), więc trwa milisekundy i nie rusza jakości;
 cięcie ląduje na najbliższej klatce kluczowej (maksymalnie jeden GOP wcześniej).
 
+## Przeglądarka w terminalu
+
+```bash
+medal browse        # lista + podgląd klatki z klipu, bez okien i bez GUI
+```
+
+```
+↑/↓ wybór   ←/→ przewijanie podglądu   Enter odtwórz   r nazwa   d usuń   q wyjście
+```
+
+Klatka jest wyciągana z klipu przez FFmpeg (`-f rawvideo -pix_fmt rgb24`) i rysowana
+półblokami `▀` w kolorach 24-bit, więc podgląd naprawdę pokazuje materiał — nie miniaturę
+JPEG. Lewa kolumna to data, długość, rozmiar i tytuł; prawa to obraz plus metadane
+(gra, data, długość, ścieżka). `d` wymaga potwierdzenia, `r` edytuje nazwę w miejscu,
+Enter otwiera klip w systemowym odtwarzaczu. W potoku (CI, `cron`, `| head`) tryb
+interaktywny sam się wyłącza i `medal browse` wypisuje zwykłą listę.
+
 ## Konfiguracja (`medal.toml`)
 
 ```toml
@@ -279,7 +296,7 @@ przy Twoich ustawieniach i ile trwa zapis klipu.
 - [x] workflow wydań: binarki dla trzech systemów + sumy kontrolne
 - [x] ikona w zasobniku Windows (`medal tray`, `autostart on --tray`)
 - [ ] natywny backend `xdg-desktop-portal` (Wayland bez helperów)
-- [ ] interaktywny podgląd klipu w terminalu (TUI)
+- [x] interaktywny podgląd klipu w terminalu (`medal browse`)
 
 ## Licencja
 

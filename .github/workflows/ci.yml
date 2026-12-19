@@ -123,6 +123,12 @@ jobs:
           test -s /tmp/medal-selftest/selftest_trim-1-3.mp4
           ls -l /tmp/medal-selftest/
 
+      - name: Przegladarka klipow (bez terminala = lista)
+        shell: bash
+        run: |
+          set -o pipefail
+          ./target/release/medal browse --output /tmp/medal-selftest < /dev/null 2>&1 | tee -a build.log
+
       - name: Autostart (status, --tray, off)
         shell: bash
         run: |
@@ -151,7 +157,7 @@ jobs:
           {
             echo "### ✅ selftest OK (commit \`${GITHUB_SHA:0:8}\`, ${{ runner.os }})"
             echo '```'
-            grep -E "^\[selftest\]|^\[bench\]|^\[setup\]|^medal |^medal:|^przycieto|^autostart|^dalej" build.log | tail -48 || true
+            grep -E "^\[selftest\]|^\[bench\]|^\[setup\]|^medal |^medal:|^przycieto|^browse|^autostart|^dalej" build.log | tail -48 || true
             echo '```'
           } > comment.md
           jq -n --rawfile body comment.md '{body: $body}' > payload.json

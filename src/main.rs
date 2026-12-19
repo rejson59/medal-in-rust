@@ -25,6 +25,7 @@ mod share;
 mod signals;
 mod stats;
 mod tray;
+mod tui;
 
 use config::Config;
 use std::path::Path;
@@ -45,6 +46,7 @@ POLECENIA:
   selftest       test calego pipeline na syntetycznym zrodle (bez gry)
   bench          pomiar narzutu: predkosc enkodera, bitrate, RAM bufora, czas zapisu
   clips          lista zapisanych klipow
+  browse         przegladarka klipow w terminalu (podglad klatki, Enter/r/d, q)
   open [nr]      otworz klip (domyslnie ostatni) w systemowym odtwarzaczu
   audio          lista urzadzen audio (petla systemowa + mikrofony)
   setup          zmierz sprzet i zapisz dopasowany medal.toml (--force nadpisuje)
@@ -130,6 +132,7 @@ fn run(argv: &[String]) -> i32 {
         "doctor" | "check" | "diagnose" => doctor(&cfg),
         "bench" | "benchmark" => bench::run(&cfg, args.seconds.unwrap_or(15.0)),
         "clips" | "list" | "library" => clips_command(&cfg, &args),
+        "browse" | "tui" | "przegladaj" | "browser" => tui::browse(&cfg),
         "trim" | "cut" => trim_command(&cfg, &args),
         "rm" | "remove" | "delete" => rm_command(&cfg, &args),
         "rename" | "mv" | "title" => rename_command(&cfg, &args),

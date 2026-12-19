@@ -77,7 +77,19 @@ Pliki lądują w `clips\` jako `2026-12-19_18-30-05_Elden Ring.mp4` — nazwa bi
 Druga kopia `medal.exe run` odmówi startu (port sterowania jest zajęty) — nie ma ryzyka, że
 dwie kopie będą kodować ten sam obraz.
 
-## 6. Ikona w zasobniku (tray)
+## 6. Przeglądarka klipów w terminalu
+
+```powershell
+.\medal.exe browse
+```
+
+Lista klipów po lewej, podgląd klatki po prawej (prawdziwy obraz z klipu, rysowany
+półblokami w Windows Terminal / nowym cmd). `↑/↓` wybór, `←/→` przewijanie podglądu,
+`Enter` odtwarzacz, `r` nazwa, `d` usunięcie (z potwierdzeniem), `q` wyjście.
+W starym cmd bez obsługi ANSI 24-bit kolory mogą wyglądać płasko — Windows Terminal
+albo `wt.exe` są tu bezpiecznym wyborem.
+
+## 7. Ikona w zasobniku (tray)
 
 Jeśli nie chcesz trzymać okna konsoli, uruchamiaj `medal tray` — to ten sam bufor,
 tylko sterowany z ikony przy zegarze:

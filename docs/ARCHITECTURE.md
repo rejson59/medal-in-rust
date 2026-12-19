@@ -202,6 +202,16 @@ z podpowiedzią — dwie kopie nigdy nie będą kodować tego samego obrazu.
 start ląduje na klatce kluczowej (maks. jeden GOP wcześniej). `rename` przenosi też sidecar i
 miniaturę oraz poprawia `title` w JSON, `rm` usuwa wszystkie trzy pliki razem.
 
+**Przegladarka w terminalu.** `src/tui.rs` nie ciagnie zadnego TUI-crate'a: tryb raw to
+`stty raw -echo` (Unix) albo `SetConsoleMode` bez `ENABLE_LINE_INPUT` i z
+`ENABLE_VIRTUAL_TERMINAL_INPUT` (Windows), rozmiar z `stty size` / `GetConsoleScreenBufferInfo`,
+a klawisze czytamy bajt po bajcie z malym buforem na „oddane” bajty (samotny ESC nie zjada
+nastepnego klawisza). Klatke podgladu wyciaga FFmpeg do `rgb24` na stdout — bez plikow
+tymczasowych — i rysujemy ja polblokami `▀` (`38;2;r;g;b` + `48;2;r;g;b`) dwa piksele na
+wiersz. Podglad jest cache'owany po `(plik, pozycja)`, a `←/→` przesuwaja `-ss` po klipie.
+Alt-screen (`?1049h`) wraca do stanu sprzed uruchomienia, takze w hooku paniki; bez TTY
+(takze w CI) `medal browse` wypisuje zwykla liste.
+
 ## 11. Źródła spoza FFmpeg: `input_pipe` i profile gier
 
 **`capture.input_pipe`** odwraca kierunek: to nie my czytamy stdout FFmpeg, a helper pisze
