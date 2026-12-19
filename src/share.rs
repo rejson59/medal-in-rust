@@ -13,7 +13,7 @@ pub struct SavedClip<'a> {
     pub game: Option<&'a str>,
     pub seconds: f64,
     pub bytes: u64,
-    pub created_unix: i64,
+    pub created_unix: u64,
     pub pipeline: &'a str,
 }
 
@@ -105,10 +105,10 @@ fn substitute(template: &str, clip: &SavedClip, thumb: Option<&Path>) -> String 
 
 fn run_shell(command: &str) -> Result<String, String> {
     #[cfg(windows)]
-    let mut child = Command::new("cmd").args(["/C", command]).output();
+    let output = Command::new("cmd").args(["/C", command]).output();
     #[cfg(not(windows))]
-    let mut child = Command::new("sh").args(["-c", command]).output();
-    match child {
+    let output = Command::new("sh").args(["-c", command]).output();
+    match output {
         Ok(output) => {
             if output.status.success() {
                 Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
@@ -323,9 +323,9 @@ pub fn list_clips(cfg: &Config) -> Vec<ClipEntry> {
             .and_then(|v| v.parse::<f64>().ok())
             .unwrap_or(0.0);
         let created = json_field(&sidecar, "created_unix")
-            .and_then(|v| v.parse::<i64>().ok())
+            .and_then(|v| v.parse::<u64>().ok())
             .map(|unix| fsutil::format_stamp(unix, cfg.tz_offset_minutes))
-            .unwrap_or_else(|| fsutil::format_stamp(modified as i64, cfg.tz_offset_minutes));
+            .unwrap_or_else(|| fsutil::format_stamp(modified, cfg.tz_offset_minutes));
         entries.push(ClipEntry {
             path,
             title,

@@ -315,11 +315,12 @@ fn open_command(cfg: &Config, args: &cli::Args) -> i32 {
     let index = match share::parse_index(&request, clips.len()) {
         Some(index) => index,
         None => {
-            eprintln!(
-                "medal: nie ma klipu „{}” (1..{})",
-                if request.is_empty() { "?" } else { &request },
-                clips.len()
-            );
+            let label = if request.is_empty() {
+                "?"
+            } else {
+                request.as_str()
+            };
+            eprintln!("medal: nie ma klipu „{}” (1..{})", label, clips.len());
             return 1;
         }
     };

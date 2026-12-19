@@ -149,7 +149,8 @@ pub fn parse_dshow_audio(text: &str) -> Vec<AudioDevice> {
         }
         if let Some(name) = quoted(line) {
             if !out.iter().any(|d| d.name == name) {
-                out.push(AudioDevice::new(name, classify(&name)));
+                let kind = classify(&name);
+                out.push(AudioDevice::new(name, kind));
             }
         }
     }

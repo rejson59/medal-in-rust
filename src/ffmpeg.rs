@@ -853,7 +853,11 @@ pub fn build_plan(
         None => resolve_backend(cfg, ff)?,
     };
 
-    if backend == Backend::Custom && !split_args(&cfg.custom_args).iter().any(|a| a == "-i") {
+    if backend == Backend::Custom
+        && !split_args(&cfg.custom_args)
+            .iter()
+            .any(|token| token.as_str() == "-i")
+    {
         return Err(String::from(
             "capture.custom_args musi zawierac `-i <wejscie>` (np. \"-f x11grab -i :0.0\")",
         ));
