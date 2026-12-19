@@ -79,7 +79,7 @@ jobs:
           Compress-Archive -Path $stage -DestinationPath "medal-$slug.zip" -Force
           Get-ChildItem "medal-$slug.zip"
 
-      - name: Instalator Windows (NSIS: menu Start, pulpit, deinstalacja)
+      - name: "Instalator Windows (NSIS: Start Menu, pulpit, deinstalacja)"
         if: matrix.kind == 'zip'
         shell: pwsh
         run: |
