@@ -71,6 +71,8 @@ pub fn clip_saved(title: &str, detail: &str) {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
     fn does_not_panic_without_a_desktop() {
         // Nothing to assert — just make sure the "best effort" paths are silent.

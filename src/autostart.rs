@@ -2,6 +2,7 @@
 //! without asking the user to edit shortcuts by hand.
 
 use std::path::PathBuf;
+#[cfg(windows)]
 use std::process::Command;
 
 pub enum Mode {
