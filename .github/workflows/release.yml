@@ -1,0 +1,170 @@
+name: Release
+
+# Wydanie: gotowe binarki dla trzech systemów + sumy kontrolne.
+# Uruchamia się na tagu `v*` albo ręcznie (workflow_dispatch z polem `tag`).
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Nazwa wydania/taga, np. v1.2.0"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    name: paczka (${{ matrix.slug }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            slug: linux-x86_64
+            kind: tar
+          - os: windows-latest
+            slug: windows-x86_64
+            kind: zip
+          - os: macos-latest
+            slug: macos-arm64
+            kind: tar
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Build (release)
+        shell: bash
+        run: cargo build --release --locked
+
+      - name: Wersja
+        shell: bash
+        run: |
+          bin=target/release/medal
+          if [ "${{ runner.os }}" = "Windows" ]; then bin="$bin.exe"; fi
+          "$bin" --version
+
+      - name: Pakuj (Linux/macOS)
+        if: matrix.kind == 'tar'
+        shell: bash
+        run: |
+          set -euo pipefail
+          slug="${{ matrix.slug }}"
+          stage="medal-$slug"
+          rm -rf "$stage" && mkdir -p "$stage"
+          cp target/release/medal "$stage/"
+          cp README.md config.example.toml "$stage/"
+          [ -f LICENSE ] && cp LICENSE "$stage/" || true
+          cp -r docs "$stage/"
+          tar -czf "medal-$slug.tar.gz" "$stage"
+          ls -l "medal-$slug.tar.gz"
+
+      - name: Pakuj (Windows)
+        if: matrix.kind == 'zip'
+        shell: pwsh
+        run: |
+          $slug = "${{ matrix.slug }}"
+          $stage = "medal-$slug"
+          Remove-Item -Recurse -Force $stage -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory $stage | Out-Null
+          Copy-Item target/release/medal.exe $stage
+          Copy-Item README.md, config.example.toml $stage
+          if (Test-Path LICENSE) { Copy-Item LICENSE $stage }
+          Copy-Item docs $stage -Recurse
+          Compress-Archive -Path $stage -DestinationPath "medal-$slug.zip" -Force
+          Get-ChildItem "medal-$slug.zip"
+
+      - name: Suma kontrolna
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            file=$(ls medal-*.zip)
+            sha256sum "$file" > "$file.sha256"
+          elif [ "${{ runner.os }}" = "macOS" ]; then
+            file=$(ls medal-*.tar.gz)
+            shasum -a 256 "$file" > "$file.sha256"
+          else
+            file=$(ls medal-*.tar.gz)
+            sha256sum "$file" > "$file.sha256"
+          fi
+          cat "$file.sha256"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: medal-${{ matrix.slug }}
+          path: |
+            medal-${{ matrix.slug }}.tar.gz
+            medal-${{ matrix.slug }}.zip
+            medal-${{ matrix.slug }}.*.sha256
+          if-no-files-found: ignore
+
+  publish:
+    name: wydanie na GitHubie
+    needs: package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Zbierz pliki i sumy
+        shell: bash
+        run: |
+          set -euo pipefail
+          ls -l dist
+          cd dist
+          cat *.sha256 > SHA256SUMS.txt
+          echo "---"
+          cat SHA256SUMS.txt
+          rm -f *.sha256
+
+      - name: Opis wydania
+        shell: bash
+        run: |
+          cat > notes.md <<'EOF'
+          Gotowe binarki medala. Bez Rusta, bez kompilacji.
+
+          ## Instalacja (Windows)
+          1. Pobierz `medal-windows-x86_64.zip`, rozpakuj np. do `C:\Tools\medal`.
+          2. Zainstaluj FFmpeg: `winget install Gyan.FFmpeg` (albo wrzuć `ffmpeg.exe` do `PATH`).
+          3. `medal.exe setup` — zmierzy sprzęt i zapisze `medal.toml`.
+          4. `medal.exe audio` — sprawdź, czy widzi pętlę systemową (Stereo Mix / VB-Cable).
+          5. `medal.exe run` — bufor startuje, `F8` zapisuje klip.
+          6. `medal.exe autostart on` — bufor razem z systemem.
+
+          ## Instalacja (Linux)
+          ```bash
+          tar -xzf medal-linux-x86_64.tar.gz
+          sudo install -m755 medal-linux-x86_64/medal /usr/local/bin/medal
+          medal setup && medal run
+          ```
+          Wymagania: `ffmpeg` 6.0+ (`apt install ffmpeg`), do hotkeya grupa `input`
+          (`sudo usermod -aG input $USER`), do Wayland: `wf-recorder` + `capture.input_pipe`.
+
+          ## Weryfikacja
+          `medal doctor`, `medal bench`, `medal selftest` — bez uruchamiania gry.
+          Sumy kontrolne w `SHA256SUMS.txt`.
+          EOF
+
+      - name: Utwórz wydanie
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          tag="${{ github.event.inputs.tag }}"
+          if [ -z "$tag" ]; then tag="${GITHUB_REF_NAME}"; fi
+          # release z tym samym tagiem mógł już istnieć (ponowne uruchomienie)
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" dist/* --clobber
+          else
+            gh release create "$tag" dist/* --title "medal $tag" --notes-file notes.md
+          fi

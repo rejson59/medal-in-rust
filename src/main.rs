@@ -633,11 +633,44 @@ fn doctor(cfg: &Config) -> i32 {
         }
     }
 
-    let day = std::env::var("XDG_SESSION_TYPE").unwrap_or_default();
-    if day.eq_ignore_ascii_case("wayland") {
+    if !cfg.input_pipe.trim().is_empty() {
+        println!("\n  zrodlo potokowe (input_pipe): {}", cfg.input_pipe);
+        println!(
+            "    format {}x{} @ {} fps, piksele {}",
+            cfg.width, cfg.height, cfg.fps, cfg.pipe_format
+        );
+    }
+
+    let session_type = std::env::var("XDG_SESSION_TYPE").unwrap_or_default();
+    let wayland = session_type.eq_ignore_ascii_case("wayland")
+        || std::env::var_os("WAYLAND_DISPLAY").is_some();
+    if wayland {
         println!("\n  Wayland: x11grab dziala tylko przez XWayland.");
-        println!("    opcje: capture_backend = \"kmsgrab\" (DRM, wymaga uprawnien do /dev/dri)");
-        println!("    albo capture_backend = \"custom\" + capture.custom_args z wlasnym helperem.");
+        println!("    helpery w PATH:");
+        for helper in ["wf-recorder", "wl-screenrec", "gst-launch-1.0"] {
+            println!(
+                "      {:<16} {}",
+                helper,
+                if ffmpeg::find_binary(helper).is_some() {
+                    "[ok]"
+                } else {
+                    "[--]"
+                }
+            );
+        }
+        if ffmpeg::find_binary("wf-recorder").is_some() {
+            println!("    gotowa konfiguracja (nagrywanie calego ekranu przez wf-recorder):");
+            println!("      [capture]");
+            println!("      capture_backend = \"pipe\"");
+            println!("      width = 1920      # rozdzielczosc Twojego ekranu");
+            println!("      height = 1080");
+            println!("      fps = 60");
+            println!("      input_pipe = \"wf-recorder -c rawvideo -f -\"");
+            println!("    (jesli obraz jest przeklamany, zmien pipe_format = \"nv12\")");
+        } else {
+            println!("    zainstaluj `wf-recorder` i użyj capture.input_pipe — patrz README");
+        }
+        println!("    alternatywy: capture_backend = \"kmsgrab\" (DRM, wymaga uprawnien do /dev/dri)");
     }
 
     println!("\n  udostepnianie:");
@@ -656,6 +689,13 @@ fn doctor(cfg: &Config) -> i32 {
     }
     if cfg.game_detect {
         println!("    nazwa klipu z okna gry: tak");
+    }
+
+    if !cfg.profiles.is_empty() {
+        println!("\n  profile gier (dopasowanie po nazwie procesu):");
+        for profile in &cfg.profiles {
+            println!("    {:<24} {}", profile.process, profile.describe());
+        }
     }
 
     println!("\n  jesli enkoder GPU jest [--], zainstaluj aktualne sterowniki");

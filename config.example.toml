@@ -12,6 +12,10 @@ capture_offset_x = 0
 capture_offset_y = 0
 capture_backend = "auto" # auto | ddagrab | gdigrab | x11grab | kmsgrab | custom
 display = ":0.0"
+input_pipe = ""          # polecenie piszące surowe klatki na stdout (Wayland!):
+                         #   "wf-recorder -c rawvideo -f -"
+                         # wymaga podanego width i height
+pipe_format = "bgra"     # format pikseli tego potoku (bgra | nv12 | yuv420p)
 custom_args = ""         # tylko dla capture_backend = "custom":
                          # np. "-f x11grab -i :0.0 -framerate 60"
                          # albo "-f rawvideo -pix_fmt bgra -s 1920x1080 -r 60 -i /tmp/pipe"
@@ -47,6 +51,11 @@ hook = ""                # polecenie po zapisie; placeholdery:
                          #   {file} {thumb} {title} {game} {seconds} {bytes}
                          # przykład: "notify-send 'klip gotowy' {file}"
 webhook = ""             # URL webhooka Discorda (upload klipu + miniatury przez curl)
+
+[profiles]
+# dopasowanie po fragmencie nazwy procesu (bez wielkości liter)
+# "cs2.exe"       = "fps=120 quality=18"
+# "eldenring.exe" = "width=2560 height=1440 fps=60 codec=hevc"
 
 [hotkey]
 key = "F8"

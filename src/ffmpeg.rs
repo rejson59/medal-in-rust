@@ -252,6 +252,8 @@ pub enum Backend {
     X11Grab,
     Kmsgrab,
     AvFoundation,
+    /// Frames read from a helper process on stdin (`capture.input_pipe`).
+    Pipe,
     /// Fully user supplied input arguments (`capture_backend = "custom"`).
     Custom,
     /// Synthetic source, used by `medal selftest` / `medal bench`.
@@ -266,6 +268,7 @@ impl Backend {
             Backend::X11Grab => "X11 (XShm)",
             Backend::Kmsgrab => "KMS/DRM (GPU)",
             Backend::AvFoundation => "AVFoundation",
+            Backend::Pipe => "pipe (helper -> rawvideo -> stdin)",
             Backend::Custom => "custom (wlasne argumenty)",
             Backend::Synthetic => "testsrc2 (syntetyczny)",
         }
@@ -412,7 +415,16 @@ impl Ffmpeg {
 
     /// Runs the pipeline that `plan` describes (used by `medal selftest`).
     pub fn run_capture(&self, plan: &Plan) -> Result<std::process::Child, String> {
-        self.spawn(plan, None)
+        self.spawn(plan, None, std::process::Stdio::null())
+    }
+
+    /// Runs the pipeline with frames/bytes fed on stdin (helper capture).
+    pub fn run_capture_from_stdin(
+        &self,
+        plan: &Plan,
+        stdin: std::process::Stdio,
+    ) -> Result<std::process::Child, String> {
+        self.spawn(plan, None, stdin)
     }
 
     /// Same, but also asks FFmpeg to dump `-progress` blocks into `progress`
@@ -422,13 +434,14 @@ impl Ffmpeg {
         plan: &Plan,
         progress: &std::path::Path,
     ) -> Result<std::process::Child, String> {
-        self.spawn(plan, Some(progress))
+        self.spawn(plan, Some(progress), std::process::Stdio::null())
     }
 
     fn spawn(
         &self,
         plan: &Plan,
         progress: Option<&std::path::Path>,
+        stdin: std::process::Stdio,
     ) -> Result<std::process::Child, String> {
         let mut args: Vec<String> = Vec::with_capacity(plan.args.len() + 2);
         if let Some(path) = progress {
@@ -439,7 +452,7 @@ impl Ffmpeg {
         args.extend(plan.args.iter().cloned());
         Command::new(&self.path)
             .args(&args)
-            .stdin(std::process::Stdio::null())
+            .stdin(stdin)
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
             .spawn()
@@ -503,6 +516,8 @@ pub struct Plan {
     pub encoder: EncoderKind,
     pub backend: Backend,
     pub audio: bool,
+    /// Shell command whose stdout becomes FFmpeg's stdin (`Backend::Pipe`).
+    pub helper: Option<String>,
     pub summary: String,
 }
 
@@ -827,6 +842,14 @@ fn platform_backend(want: &str, auto: bool, ff: &Ffmpeg) -> Result<Backend, Stri
 pub fn resolve_backend(cfg: &Config, ff: &Ffmpeg) -> Result<Backend, String> {
     let want = cfg.capture_backend.to_ascii_lowercase();
     let auto = want == "auto" || want.is_empty();
+    if (auto || want == "pipe" || want == "helper") && !cfg.input_pipe.trim().is_empty() {
+        return Ok(Backend::Pipe);
+    }
+    if want == "pipe" || want == "helper" {
+        return Err(String::from(
+            "capture_backend = \"pipe\" wymaga capture.input_pipe = \"...\" (np. wf-recorder)",
+        ));
+    }
     platform_backend(&want, auto, ff)
 }
 
@@ -884,6 +907,14 @@ fn add_video_input(a: &mut Args, cfg: &Config, backend: Backend) {
             a.pair("-framerate", cfg.fps.to_string());
             a.pair("-capture_cursor", "1");
             a.pair("-i", format!("{}:none", cfg.monitor));
+        }
+        Backend::Pipe => {
+            a.pair("-thread_queue_size", "2048");
+            a.pair("-f", "rawvideo");
+            a.pair("-pix_fmt", cfg.pipe_format.clone());
+            a.pair("-video_size", format!("{}x{}", cfg.width, cfg.height));
+            a.pair("-framerate", cfg.fps.to_string());
+            a.pair("-i", "pipe:0");
         }
         Backend::Custom => {
             a.pair("-thread_queue_size", "2048");
@@ -952,6 +983,11 @@ pub fn build_plan(
         None => resolve_backend(cfg, ff)?,
     };
 
+    if backend == Backend::Pipe && (cfg.width == 0 || cfg.height == 0) {
+        return Err(String::from(
+            "capture.input_pipe wymaga width i height — rawvideo nie niesie rozmiaru klatki",
+        ));
+    }
     if backend == Backend::Custom
         && !split_args(&cfg.custom_args)
             .iter()
@@ -1139,6 +1175,11 @@ pub fn build_plan(
         encoder,
         backend,
         audio: !audio_maps.is_empty(),
+        helper: if backend == Backend::Pipe {
+            Some(cfg.input_pipe.trim().to_string())
+        } else {
+            None
+        },
         summary,
     })
 }

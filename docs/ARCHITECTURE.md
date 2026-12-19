@@ -192,7 +192,23 @@ z podpowiedzią — dwie kopie nigdy nie będą kodować tego samego obrazu.
 start ląduje na klatce kluczowej (maks. jeden GOP wcześniej). `rename` przenosi też sidecar i
 miniaturę oraz poprawia `title` w JSON, `rm` usuwa wszystkie trzy pliki razem.
 
-## 11. Weryfikacja
+## 11. Źródła spoza FFmpeg: `input_pipe` i profile gier
+
+**`capture.input_pipe`** odwraca kierunek: to nie my czytamy stdout FFmpeg, a helper pisze
+surowe klatki na **stdin** FFmpeg (`-f rawvideo -pix_fmt bgra -video_size WxH -framerate fps -i pipe:0`).
+`Pipeline::start` uruchamia helper (`sh -c` / `cmd /C`), bierze jego `stdout` i podaje jako
+`Stdio` wejścia enkodera, a `stderr` helpera loguje z prefiksem `[helper]`. Helper jest zabijany
+razem z pipeline'em. Tak działa Wayland (`wf-recorder -c rawvideo -f -`) bez pisania klienta
+portalu, a przy okazji dowolne inne źródło klatek.
+
+**Profile gier.** `[profiles]` to sekcja z dowolnymi kluczami, więc parser obsługuje ją przed
+rygorystycznym dopasowaniem kluczy: `"cs2.exe" = "fps=120 quality=18"` → `GameProfile`.
+W pętli sesji co ~10 tyknięć (2 s) czytamy proces okna z fokusem (`GetForegroundWindow` +
+`QueryFullProcessImageNameW`, na X11 `xdotool getwindowpid` + `/proc/<pid>/cmdline`), a gdy
+pasuje inny profil niż aktywny — restart pipeline'u z nałożonymi ustawieniami. Bufor (okno
+pierścienia) celowo **nie** jest częścią profilu, żeby nie alokować RAM-u od nowa.
+
+## 12. Weryfikacja
 
 Format został sprawdzony na prawdziwym strumieniu FFmpeg 9.0 (`testsrc2` + `libx264`,
 `-movflags +frag_keyframe+empty_moov+default_base_moof`), a nie tylko „z pamięci”:
@@ -229,7 +245,7 @@ Dwie lekcje z tych przebiegów, obie zapisane w kodzie:
 W repo jest też `medal selftest`, który robi dokładnie to samo na maszynie użytkownika,
 bez potrzeby uruchamiania gry (`--codec hevc|av1` przełącza ścieżkę kodeka).
 
-## 12. Co można poprawić dalej
+## 13. Co można poprawić dalej
 
 * `kmsgrab` + VA-API bez `hwdownload` na Linuksie (pełne GPU→GPU),
 * własny muxer z `sidx`/`mfra`, żeby klipy były też indeksowalne strumieniowo,

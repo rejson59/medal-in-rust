@@ -313,11 +313,34 @@ pub fn stderr_loop(stderr: std::process::ChildStderr, tail: Arc<Mutex<VecDeque<S
 
 struct Pipeline {
     child: Child,
+    /// Helper process feeding raw frames into FFmpeg's stdin (Wayland etc.).
+    helper: Option<Child>,
     reader: thread::JoinHandle<()>,
     stderr: thread::JoinHandle<()>,
     progress: Option<thread::JoinHandle<()>>,
     alive: Arc<AtomicBool>,
     tail: Arc<Mutex<VecDeque<String>>>,
+}
+
+fn spawn_helper(command: &str) -> Result<Child, String> {
+    #[cfg(windows)]
+    let mut builder = {
+        let mut builder = Command::new("cmd");
+        builder.args(["/C", command]);
+        builder
+    };
+    #[cfg(not(windows))]
+    let mut builder = {
+        let mut builder = Command::new("sh");
+        builder.args(["-c", command]);
+        builder
+    };
+    builder
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("nie moge uruchomic helpera „{}”: {}", command, e))
 }
 
 impl Pipeline {
@@ -329,9 +352,39 @@ impl Pipeline {
         args.push(String::from("-progress"));
         args.push(progress_path.display().to_string());
         args.extend(plan.args.iter().cloned());
+
+        // Optional helper: its stdout is FFmpeg's stdin (`capture.input_pipe`).
+        let mut helper: Option<Child> = None;
+        let mut input = Stdio::null();
+        if let Some(command) = plan.helper.as_deref() {
+            if !command.trim().is_empty() {
+                let mut child = spawn_helper(command)?;
+                if let Some(helper_stderr) = child.stderr.take() {
+                    thread::Builder::new()
+                        .name(String::from("medal-helper-log"))
+                        .spawn(move || {
+                            for line in BufReader::new(helper_stderr).lines().map_while(Result::ok) {
+                                let line = line.trim();
+                                if !line.is_empty() {
+                                    eprintln!("[helper] {}", line);
+                                }
+                            }
+                        })
+                        .ok();
+                }
+                let helper_stdout = child
+                    .stdout
+                    .take()
+                    .ok_or_else(|| String::from("helper nie oddal stdout"))?;
+                input = Stdio::from(helper_stdout);
+                helper = Some(child);
+                println!("[medal] zrodlo obrazu: {} (potok)", command);
+            }
+        }
+
         let mut child = Command::new(&ff.path)
             .args(&args)
-            .stdin(Stdio::null())
+            .stdin(input)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
@@ -379,6 +432,7 @@ impl Pipeline {
 
         Ok(Pipeline {
             child,
+            helper,
             reader,
             stderr,
             progress,
@@ -390,6 +444,10 @@ impl Pipeline {
     fn stop(mut self) -> Vec<String> {
         let _ = self.child.kill();
         let _ = self.child.wait();
+        if let Some(mut helper) = self.helper.take() {
+            let _ = helper.kill();
+            let _ = helper.wait();
+        }
         self.alive.store(false, Ordering::Relaxed);
         let _ = self.reader.join();
         let _ = self.stderr.join();
@@ -510,6 +568,17 @@ pub fn run(cfg: Config) -> i32 {
 
     let mut attempt = 0u32;
     let mut exit_code = 0;
+    // Which `[profiles]` entry is currently applied (kept until another matches).
+    let mut active_profile: Option<String> = None;
+    if !cfg.profiles.is_empty() {
+        for profile in &cfg.profiles {
+            println!(
+                "[medal] profil „{}”: {}",
+                profile.process,
+                profile.describe()
+            );
+        }
+    }
 
     loop {
         let mut pipeline = match Pipeline::start(&ff, &plan, &shared) {
@@ -529,6 +598,8 @@ pub fn run(cfg: Config) -> i32 {
 
         let mut quit = false;
         let mut requested_restart = false;
+        let mut switch_to: Option<String> = None;
+        let mut ticks: u32 = 0;
         loop {
             if crate::signals::interrupted() {
                 quit = true;
@@ -557,11 +628,55 @@ pub fn run(cfg: Config) -> i32 {
             if dead || !shared.running.load(Ordering::Relaxed) {
                 break;
             }
+
+            // Per-game profiles: every ~2 s look at the focused process.
+            ticks = ticks.wrapping_add(1);
+            if !cfg.profiles.is_empty() && ticks % 10 == 0 {
+                if let Some(process) = game::foreground_process() {
+                    if let Some(profile) = cfg.profile_for(&process) {
+                        if active_profile.as_deref() != Some(profile.process.as_str()) {
+                            switch_to = Some(profile.process.clone());
+                            break;
+                        }
+                    }
+                }
+            }
         }
 
         let tail = pipeline.stop();
         if quit {
             break;
+        }
+
+        if let Some(process) = switch_to {
+            active_profile = Some(process.clone());
+            if let Some(profile) = cfg.profile_for(&process) {
+                let mut tuned = (*cfg).clone();
+                profile.apply(&mut tuned);
+                match ffmpeg::build_plan(&tuned, &ff, None, None) {
+                    Ok(next) => {
+                        println!(
+                            "[medal] profil „{}” ({}): {}",
+                            process,
+                            profile.describe(),
+                            next.summary
+                        );
+                        plan = next;
+                    }
+                    Err(e) => eprintln!(
+                        "[medal] profil „{}” nie wyszedl: {} — zostaje poprzedni pipeline",
+                        process, e
+                    ),
+                }
+            }
+            if let Ok(mut slot) = shared.info.lock() {
+                *slot = None;
+            }
+            if let Ok(mut ring) = shared.ring.lock() {
+                ring.clear();
+            }
+            attempt = 0;
+            continue;
         }
 
         if requested_restart {

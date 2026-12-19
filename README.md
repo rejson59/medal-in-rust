@@ -27,6 +27,11 @@ F8  ->  clips/2026-12-19_18-30-05_ace-1v5.mp4      (~40-150 ms)
 
 Bufor jest ograniczony **czasem i bajtami**, więc program nie zje RAM-u, gdy obraz jest bardzo dynamiczny.
 
+## Instalacja bez Rusta
+
+Gotowe binarki dla Windows / Linuksa / macOS są w zakładce **Releases** (workflow `release.yml`,
+sumy kontrolne w `SHA256SUMS.txt`). Windows krok po kroku: [`docs/WINDOWS.md`](docs/WINDOWS.md).
+
 ## Wymagania
 
 * Rust 1.66+ (`cargo`), bez żadnych zależności z crates.io — kompiluje się offline.
@@ -66,6 +71,23 @@ Dźwięk działa od razu: `audio.device = "auto"` wybiera pętlę systemową (co
 (`game_detect`), więc plik nazywa się np. `2026-12-19_18-30-05_Elden Ring.mp4`.
 
 Konfiguracja: `medal config` tworzy `medal.toml`, potem `medal run`.
+
+## Profile gier
+
+Jedna gra potrafi chcieć czegoś innego niż druga: CS2 potrzebuje 120 fps i małego bufora,
+Elden Ring — 1440p i 60 fps. Wpisujesz to raz w `medal.toml`:
+
+```toml
+[profiles]
+"cs2.exe"        = "fps=120 quality=18"
+"eldenring.exe"  = "width=2560 height=1440 fps=60 codec=hevc"
+"fortnite.exe"   = "fps=60 quality=20 ten_bit=true"
+```
+
+`medal run` sprawdza co ~2 s okno z fokusem (`GetForegroundWindow` → nazwa procesu,
+na X11 `xdotool`) i przy zmianie gry restartuje pipeline z ustawieniami z profilu —
+bez rekonfiguracji z Twojej strony. Gdy gra nie ma profilu, zostają ustawienia domyślne
+(albo poprzedni profil, żeby alt-tab nie restartował enkodera w kółko).
 
 ## Klipy: lista, cięcie, porządki
 
@@ -168,9 +190,20 @@ Audio systemowe przez `dshow`: `medal audio` pokaże, co jest dostępne — jeś
 
 **Linux** — `x11grab` (XShm) albo `kmsgrab` (DRM, GPU) + NVENC/VA-API. Audio przez PulseAudio.
 Hotkey wymaga grupy `input` (`sudo usermod -aG input $USER`), inaczej użyj `medal save` (można podpiąć
-pod skrót w menedżerze okien). **Wayland**: `auto` wybierze `kmsgrab` gdy nie ma `DISPLAY`; alternatywnie
-`capture_backend = "custom"` + `capture.custom_args` z własnym helperem (np. `wf-recorder`).
-Natywny backend xdg-desktop-portal/PipeWire jest w roadmapie.
+pod skrót w menedżerze okien). **Wayland**: najprościej przez helper — dowolne polecenie, które pisze surowe klatki na stdout:
+
+```toml
+[capture]
+capture_backend = "pipe"
+width = 1920            # rozdzielczość ekranu
+height = 1080
+fps = 60
+input_pipe = "wf-recorder -c rawvideo -f -"
+pipe_format = "bgra"    # gdy obraz jest przekłamany: "nv12"
+```
+
+`auto` wybierze `kmsgrab`, gdy `input_pipe` jest pusty i nie ma `DISPLAY`. Natywny backend
+xdg-desktop-portal/PipeWire jest w roadmapie.
 
 **macOS** — `avfoundation` + VideoToolbox, sterowanie przez `medal save`; autostart przez
 `~/Library/LaunchAgents/pl.medal.clipper.plist` (`medal autostart on`).
@@ -226,6 +259,8 @@ przy Twoich ustawieniach i ile trwa zapis klipu.
 - [x] jedna instancja, autostart z systemem, sygnał dźwiękowy po zapisie
 - [x] osobne ścieżki audio (`audio.mix = "separate"`, `--separate-audio`)
 - [x] `medal setup`, `medal trim`, `medal rm`, `medal rename`, `clips --json`
+- [x] `capture.input_pipe` — Wayland (wf-recorder) i dowolne źródło surowych klatek
+- [x] workflow wydań: binarki dla trzech systemów + sumy kontrolne
 - [ ] natywny backend `xdg-desktop-portal` (Wayland bez helperów)
 - [ ] interaktywny podgląd klipu w terminalu (TUI)
 

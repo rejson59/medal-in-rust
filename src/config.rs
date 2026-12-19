@@ -6,6 +6,99 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+/// Ustawienia dla jednej gry, dopasowywane po nazwie procesu.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct GameProfile {
+    /// Fragment nazwy procesu, np. `cs2.exe` (porównanie bez wielkości liter).
+    pub process: String,
+    pub fps: Option<u32>,
+    pub quality: Option<u32>,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub codec: Option<String>,
+    pub ten_bit: Option<bool>,
+}
+
+impl GameProfile {
+    /// `"cs2.exe" = "fps=120 quality=18 codec=hevc"` -> wpis profilu.
+    pub fn parse(process: &str, spec: &str) -> Result<GameProfile, String> {
+        let mut profile = GameProfile {
+            process: unquote(process).trim().to_ascii_lowercase(),
+            ..GameProfile::default()
+        };
+        if profile.process.is_empty() {
+            return Err(String::from("profil bez nazwy procesu"));
+        }
+        for token in spec.split_whitespace() {
+            let (key, value) = match token.split_once('=') {
+                Some(pair) => pair,
+                None => continue,
+            };
+            match key.trim().to_ascii_lowercase().as_str() {
+                "fps" => profile.fps = value.trim().parse().ok(),
+                "quality" | "cq" | "crf" => profile.quality = value.trim().parse().ok(),
+                "width" => profile.width = value.trim().parse().ok(),
+                "height" => profile.height = value.trim().parse().ok(),
+                "codec" => profile.codec = Some(value.trim().to_ascii_lowercase()),
+                "ten_bit" | "10bit" => {
+                    profile.ten_bit = parse_bool(value);
+                }
+                other => {
+                    return Err(format!(
+                        "profil „{}”: nieznane ustawienie `{}`",
+                        profile.process, other
+                    ))
+                }
+            }
+        }
+        Ok(profile)
+    }
+
+    /// Nakłada profil na konfigurację sesji.
+    pub fn apply(&self, cfg: &mut Config) {
+        if let Some(fps) = self.fps {
+            cfg.fps = fps;
+        }
+        if let Some(quality) = self.quality {
+            cfg.quality = quality;
+        }
+        if let (Some(width), Some(height)) = (self.width, self.height) {
+            cfg.width = width;
+            cfg.height = height;
+        }
+        if let Some(codec) = &self.codec {
+            cfg.codec = codec.clone();
+        }
+        if let Some(ten_bit) = self.ten_bit {
+            cfg.ten_bit = ten_bit;
+        }
+    }
+
+    pub fn describe(&self) -> String {
+        let mut parts: Vec<String> = Vec::new();
+        if let Some(fps) = self.fps {
+            parts.push(format!("{} fps", fps));
+        }
+        if let Some(quality) = self.quality {
+            parts.push(format!("CQ {}", quality));
+        }
+        if let (Some(width), Some(height)) = (self.width, self.height) {
+            parts.push(format!("{}x{}", width, height));
+        }
+        if let Some(codec) = &self.codec {
+            parts.push(codec.clone());
+        }
+        if self.ten_bit == Some(true) {
+            parts.push(String::from("10-bit"));
+        }
+        if parts.is_empty() {
+            String::from("bez zmian")
+        } else {
+            parts.join(", ")
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Config {
     // --- capture -----------------------------------------------------------
@@ -29,6 +122,12 @@ pub struct Config {
     pub vaapi_device: String,
     /// DRM card used by the `kmsgrab` backend.
     pub drm_device: String,
+    /// Command that writes raw frames to stdout (e.g. `wf-recorder -c rawvideo
+    /// --file=-`); those bytes become FFmpeg's stdin. This is how Wayland is
+    /// captured without a portal client.
+    pub input_pipe: String,
+    /// Pixel format of that raw stream (`bgra`, `nv12`, ...).
+    pub pipe_format: String,
     /// Raw FFmpeg input arguments, used when `capture_backend = "custom"`
     /// (e.g. Wayland/PipeWire via an external helper: `-f rawvideo ... -i -`).
     pub custom_args: String,
@@ -95,6 +194,8 @@ pub struct Config {
     pub tz_offset_minutes: i32,
     /// Automatically restart FFmpeg if the capture pipeline dies.
     pub auto_restart: bool,
+    /// Per-game overrides from `[profiles]`.
+    pub profiles: Vec<GameProfile>,
 }
 
 impl Default for Config {
@@ -112,6 +213,8 @@ impl Default for Config {
             display: String::from(":0.0"),
             vaapi_device: String::from("/dev/dri/renderD128"),
             drm_device: String::from("/dev/dri/card0"),
+            input_pipe: String::new(),
+            pipe_format: String::from("bgra"),
             custom_args: String::new(),
             encoder: String::from("auto"),
             codec: String::from("h264"),
@@ -140,6 +243,7 @@ impl Default for Config {
             title_prefix: String::from(""),
             tz_offset_minutes: 0,
             auto_restart: true,
+            profiles: Vec::new(),
         }
     }
 }
@@ -224,7 +328,28 @@ impl Config {
         Ok(cfg)
     }
 
+    /// Profil dopasowany do nazwy procesu (np. `cs2.exe`).
+    pub fn profile_for(&self, process: &str) -> Option<GameProfile> {
+        let needle = process.trim().to_ascii_lowercase();
+        if needle.is_empty() {
+            return None;
+        }
+        self.profiles
+            .iter()
+            .find(|profile| needle.contains(&profile.process))
+            .cloned()
+    }
+
     fn apply(&mut self, key: &str, value: &str) -> Result<(), String> {
+        // `[profiles]` holds arbitrary keys (`"cs2.exe" = "fps=120"`), so it is
+        // handled before the strict key matching below.
+        if let Some(rest) = key.strip_prefix("profiles.") {
+            let profile = GameProfile::parse(rest, value)?;
+            let process = profile.process.clone();
+            self.profiles.retain(|existing| existing.process != process);
+            self.profiles.push(profile);
+            return Ok(());
+        }
         // Section-qualified keys win: they disambiguate `device`/`enabled`/`key`.
         match key {
             "audio.enabled" => {
@@ -305,6 +430,14 @@ impl Config {
                 self.custom_args = unquote(value);
                 return Ok(());
             }
+            "capture.input_pipe" | "capture.pipe" => {
+                self.input_pipe = unquote(value);
+                return Ok(());
+            }
+            "capture.pipe_format" => {
+                self.pipe_format = unquote(value);
+                return Ok(());
+            }
             "encode.codec" => {
                 self.codec = unquote(value).to_ascii_lowercase();
                 return Ok(());
@@ -342,6 +475,8 @@ impl Config {
                 self.ten_bit = parse_bool(value).ok_or("oczekiwano true/false")?
             }
             "custom_args" | "input_args" => self.custom_args = unquote(value),
+            "input_pipe" | "pipe" => self.input_pipe = unquote(value),
+            "pipe_format" => self.pipe_format = unquote(value),
             "quality" => self.quality = parse_u64(value).ok_or("oczekiwano liczby")? as u32,
             "max_bitrate_kbps" | "bitrate_kbps" => {
                 self.max_bitrate_kbps = parse_u64(value).ok_or("oczekiwano liczby")? as u32
@@ -435,6 +570,14 @@ impl Config {
                 "ten_bit = true wymaga codec = \"hevc\" lub \"av1\" (H.264 10-bit nie jest wspierany)",
             ));
         }
+        if !self.input_pipe.trim().is_empty() && (self.width == 0 || self.height == 0) {
+            return Err(String::from(
+                "capture.input_pipe wymaga podanego width i height (strumien rawvideo nie niesie rozmiaru)",
+            ));
+        }
+        if self.pipe_format.trim().is_empty() {
+            self.pipe_format = String::from("bgra");
+        }
         if self.capture_backend == "custom" && self.custom_args.trim().is_empty() {
             return Err(String::from(
                 "capture_backend = \"custom\" wymaga capture.custom_args (np. \"-f x11grab -i :0.0\")",
@@ -468,6 +611,8 @@ impl Config {
         let _ = writeln!(s, "display = \"{}\"", self.display);
         let _ = writeln!(s, "vaapi_device = \"{}\"", self.vaapi_device);
         let _ = writeln!(s, "drm_device = \"{}\"", self.drm_device);
+        let _ = writeln!(s, "input_pipe = \"{}\"", self.input_pipe);
+        let _ = writeln!(s, "pipe_format = \"{}\"", self.pipe_format);
         let _ = writeln!(s, "custom_args = \"{}\"", self.custom_args);
         s.push_str("\n[encode]\n");
         let _ = writeln!(s, "encoder = \"{}\"", self.encoder);
@@ -500,6 +645,31 @@ impl Config {
         s.push_str("\n[control]\n");
         let _ = writeln!(s, "port = {}", self.control_port);
         let _ = writeln!(s, "token = \"{}\"", self.control_token);
+        if !self.profiles.is_empty() {
+            s.push_str("\n[profiles]\n");
+            for profile in &self.profiles {
+                let mut spec: Vec<String> = Vec::new();
+                if let Some(fps) = profile.fps {
+                    spec.push(format!("fps={}", fps));
+                }
+                if let Some(quality) = profile.quality {
+                    spec.push(format!("quality={}", quality));
+                }
+                if let Some(width) = profile.width {
+                    spec.push(format!("width={}", width));
+                }
+                if let Some(height) = profile.height {
+                    spec.push(format!("height={}", height));
+                }
+                if let Some(codec) = &profile.codec {
+                    spec.push(format!("codec={}", codec));
+                }
+                if profile.ten_bit == Some(true) {
+                    spec.push(String::from("ten_bit=true"));
+                }
+                let _ = writeln!(s, "\"{}\" = \"{}\"", profile.process, spec.join(" "));
+            }
+        }
         s.push_str("\n[runtime]\n");
         let _ = writeln!(s, "ffmpeg_path = \"{}\"", self.ffmpeg_path);
         let _ = writeln!(s, "max_buffer_mb = {}", self.max_buffer_mb);
@@ -544,6 +714,38 @@ mod tests {
         assert_eq!(cfg.audio_device, "auto");
         assert_eq!(cfg.mic_device, "none");
         assert!(cfg.thumbnail);
+    }
+
+    #[test]
+    fn parses_and_applies_game_profiles() {
+        let text = r#"
+            [capture]
+            fps = 60
+            [profiles]
+            "cs2.exe" = "fps=120 quality=18"
+            "eldenring.exe" = "width=2560 height=1440 codec=hevc ten_bit=true"
+        "#;
+        let cfg = Config::from_str_with(text, Config::default()).unwrap();
+        assert_eq!(cfg.profiles.len(), 2);
+        let profile = cfg.profile_for("C:\\Games\\CS2\\cs2.exe").unwrap();
+        assert_eq!(profile.fps, Some(120));
+        assert_eq!(profile.quality, Some(18));
+        let mut tuned = cfg.clone();
+        profile.apply(&mut tuned);
+        assert_eq!(tuned.fps, 120);
+        assert_eq!(tuned.quality, 18);
+        let ring = cfg.profile_for("eldenring.exe").unwrap();
+        assert_eq!(ring.codec.as_deref(), Some("hevc"));
+        assert_eq!(ring.width, Some(2560));
+        assert_eq!(ring.ten_bit, Some(true));
+        // brak dopasowania
+        assert!(cfg.profile_for("explorer.exe").is_none());
+    }
+
+    #[test]
+    fn rejects_unknown_profile_setting() {
+        let text = "[profiles]\n\"cs2.exe\" = \"fps=120 wat=1\"\n";
+        assert!(Config::from_str_with(text, Config::default()).is_err());
     }
 
     #[test]
