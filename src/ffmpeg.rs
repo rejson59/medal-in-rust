@@ -853,6 +853,24 @@ pub fn resolve_backend(cfg: &Config, ff: &Ffmpeg) -> Result<Backend, String> {
     platform_backend(&want, auto, ff)
 }
 
+/// `1`/`0` dla opcji kursora w zrodlach FFmpeg (kursor bywa zbędny w klipach).
+fn cursor_flag(cfg: &Config) -> &'static str {
+    if cfg.draw_cursor {
+        "1"
+    } else {
+        "0"
+    }
+}
+
+/// Filtr `volume` dla jednego wejscia audio; `None` = glosnosc domyslna.
+fn volume_filter(label: &str, volume: f32, tag: &str) -> Option<String> {
+    if (volume - 1.0).abs() < 0.005 {
+        None
+    } else {
+        Some(format!("{}volume={:.2}[{}]", label, volume, tag))
+    }
+}
+
 fn add_video_input(a: &mut Args, cfg: &Config, backend: Backend) {
     match backend {
         Backend::Ddagrab => {
@@ -861,8 +879,10 @@ fn add_video_input(a: &mut Args, cfg: &Config, backend: Backend) {
             a.pair(
                 "-i",
                 format!(
-                    "ddagrab=framerate={}:output_idx={}:draw_mouse=1",
-                    cfg.fps, cfg.monitor
+                    "ddagrab=framerate={}:output_idx={}:draw_mouse={}",
+                    cfg.fps,
+                    cfg.monitor,
+                    if cfg.draw_cursor { 1 } else { 0 }
                 ),
             );
         }
@@ -870,7 +890,7 @@ fn add_video_input(a: &mut Args, cfg: &Config, backend: Backend) {
             a.pair("-thread_queue_size", "2048");
             a.pair("-f", "gdigrab");
             a.pair("-framerate", cfg.fps.to_string());
-            a.pair("-draw_mouse", "1");
+            a.pair("-draw_mouse", cursor_flag(cfg));
             if cfg.width > 0 && cfg.height > 0 {
                 a.pair("-video_size", format!("{}x{}", cfg.width, cfg.height));
             }
@@ -882,7 +902,7 @@ fn add_video_input(a: &mut Args, cfg: &Config, backend: Backend) {
             a.pair("-thread_queue_size", "2048");
             a.pair("-f", "x11grab");
             a.pair("-framerate", cfg.fps.to_string());
-            a.pair("-draw_mouse", "1");
+            a.pair("-draw_mouse", cursor_flag(cfg));
             if cfg.width > 0 && cfg.height > 0 {
                 a.pair("-video_size", format!("{}x{}", cfg.width, cfg.height));
             }
@@ -905,7 +925,7 @@ fn add_video_input(a: &mut Args, cfg: &Config, backend: Backend) {
             a.pair("-thread_queue_size", "2048");
             a.pair("-f", "avfoundation");
             a.pair("-framerate", cfg.fps.to_string());
-            a.pair("-capture_cursor", "1");
+            a.pair("-capture_cursor", cursor_flag(cfg));
             a.pair("-i", format!("{}:none", cfg.monitor));
         }
         Backend::Pipe => {
@@ -1014,14 +1034,18 @@ pub fn build_plan(
         audio::Selection::default()
     };
     let mut audio_inputs = 0usize;
+    let mut system_present = false;
     if let Some(device) = selection.system.as_deref() {
         if add_audio_input(&mut a, device) {
             audio_inputs += 1;
+            system_present = true;
         }
     }
+    let mut mic_present = false;
     if let Some(device) = selection.mic.as_deref() {
         if add_audio_input(&mut a, device) {
             audio_inputs += 1;
+            mic_present = true;
         }
     }
 
@@ -1102,12 +1126,36 @@ pub fn build_plan(
         audio_maps.push(String::from("1:a:0"));
         audio_maps.push(String::from("2:a:0"));
     } else if audio_inputs == 2 {
-        graph.push(String::from(
-            "[1:a][2:a]amix=inputs=2:duration=longest:dropout_transition=0:normalize=0[aout]",
+        // Balans gry i mikrofonu. Filtr `volume` dokladamy tylko wtedy, gdy
+        // ktos go realnie zmienil — inaczej sciezka zostaje bez filtra.
+        let mut game_label = String::from("[1:a]");
+        if let Some(chain) = volume_filter("[1:a]", cfg.game_volume, "game") {
+            graph.push(chain);
+            game_label = String::from("[game]");
+        }
+        let mut mic_label = String::from("[2:a]");
+        if let Some(chain) = volume_filter("[2:a]", cfg.mic_volume, "mic") {
+            graph.push(chain);
+            mic_label = String::from("[mic]");
+        }
+        graph.push(format!(
+            "{}{}amix=inputs=2:duration=longest:dropout_transition=0:normalize=0[aout]",
+            game_label, mic_label
         ));
         audio_maps.push(String::from("[aout]"));
     } else if audio_inputs == 1 {
-        audio_maps.push(String::from("1:a:0"));
+        let volume = if mic_present && !system_present {
+            cfg.mic_volume
+        } else {
+            cfg.game_volume
+        };
+        match volume_filter("[1:a]", volume, "aout") {
+            Some(chain) => {
+                graph.push(chain);
+                audio_maps.push(String::from("[aout]"));
+            }
+            None => audio_maps.push(String::from("1:a:0")),
+        }
     }
 
     if !graph.is_empty() {
@@ -1198,6 +1246,20 @@ mod tests {
         assert!(encoders.contains(&String::from("libx264")));
         assert!(encoders.contains(&String::from("h264_nvenc")));
         assert!(!encoders.contains(&String::from("Video")));
+    }
+
+    #[test]
+    fn volume_filter_only_when_changed() {
+        assert!(volume_filter("[1:a]", 1.0, "game").is_none());
+        assert!(volume_filter("[2:a]", 1.004, "mic").is_none());
+        assert_eq!(
+            volume_filter("[1:a]", 0.5, "game").unwrap(),
+            "[1:a]volume=0.50[game]"
+        );
+        assert_eq!(
+            volume_filter("[2:a]", 1.75, "mic").unwrap(),
+            "[2:a]volume=1.75[mic]"
+        );
     }
 
     #[test]

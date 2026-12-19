@@ -185,6 +185,12 @@ nigdy nie psuje zapisanego klipu.
 Windows, `xdotool` na X11, `None` na macOS bez uprawnień Accessibility). Tytuł zastępuje „clip”
 tylko wtedy, gdy użytkownik nie podał nazwy.
 
+**Balans gry i mikrofonu.** `[audio] game_volume` / `mic_volume` (plus `--game-volume`,
+`--mic-volume`) nie zmieniaja kolejnosci wejsc: gdy oba sa rowne 1.0, graf filtrow wyglada
+dokladnie jak wczesniej (`amix ... normalize=0`), a filtr `volume` dokladany jest tylko dla
+sciezki, ktora ktos realnie sciszył/podglosnil (`volume_filter`). Przy jednym wejsciu (tylko
+petla albo tylko mikrofon) filtr trafia na `[1:a]` i mapa idzie z `[aout]`.
+
 ## 10. Telemetria, jedna instancja, porządki w klipach
 
 **Telemetria.** `-progress` pisze do małego pliku w katalogu tymczasowym (`src/progress.rs`),

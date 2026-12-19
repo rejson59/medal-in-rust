@@ -157,6 +157,7 @@ width = 0                # 0 = natywna rozdzielczość (najszybciej)
 height = 0
 monitor = 0              # numer monitora (Windows: ddagrab output_idx)
 capture_backend = "auto" # auto | ddagrab | gdigrab | x11grab | kmsgrab | custom
+draw_mouse = true        # kursor w nagraniu (false = czystszy obraz)
 display = ":0.0"         # Linux/X11
 custom_args = ""         # dla capture_backend = "custom": własne "-f ... -i ..."
 
@@ -172,7 +173,9 @@ max_bitrate_kbps = 0     # 0 = bez limitu (tylko stała jakość)
 [audio]
 enabled = true
 device = "auto"          # auto = pętla systemowa | none | nazwa urządzenia (dshow/pulse)
-mic_device = "none"      # auto = domyślny mikrofon | none | nazwa urządzenia
+mic_device = "none"      # auto = domyślny mikrofon | none | nazwa
+game_volume = 1.0        # balans w miksie (0.0 = cisza, max 4.0)
+mic_volume = 1.0         # np. 1.6, gdy mikrofon jest za cichy względem gry urządzenia
 mix = "mix"              # mix = jedna ścieżka (amix) | separate = gra i mikrofon osobno
 
 [share]
@@ -265,6 +268,7 @@ medal bench      # realny zapas enkodera (x realtime), bitrate, RAM bufora, czas
 medal bench --matrix  # który enkoder na tym sprzęcie jest najszybszy/najoszczędniejszy
 medal audio      # urządzenia audio: pętla systemowa vs mikrofony
 medal status     # na żywo: fps enkodera, zapas (speed), drop_frames, bitrate, bufor
+medal status --json   # to samo maszynowo (overlaye, Stream Deck, skrypty)
 medal report     # wszystko powyższe w jednym pliku do wysłania (sekrety ukryte)
 ```
 

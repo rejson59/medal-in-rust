@@ -30,6 +30,9 @@ pub struct Args {
     pub bench: bool,
     pub matrix: bool,
     pub save_as: Option<PathBuf>,
+    pub mic_volume: Option<f32>,
+    pub game_volume: Option<f32>,
+    pub cursor: Option<bool>,
     pub help: bool,
 }
 
@@ -63,6 +66,9 @@ impl Args {
             bench: false,
             matrix: false,
             save_as: None,
+            mic_volume: None,
+            game_volume: None,
+            cursor: None,
             help: false,
         }
     }
@@ -143,6 +149,14 @@ pub fn parse(argv: &[String]) -> Result<Args, String> {
             "bench" | "pomiar" => out.bench = true,
             "matrix" | "porownaj" | "compare" => out.matrix = true,
             "save-as" | "report-to" => out.save_as = value_of(inline, argv, &mut idx).map(PathBuf::from),
+            "mic-volume" | "mic-gain" => {
+                out.mic_volume = value_of(inline, argv, &mut idx).and_then(|v| v.parse::<f32>().ok())
+            }
+            "game-volume" => {
+                out.game_volume = value_of(inline, argv, &mut idx).and_then(|v| v.parse::<f32>().ok())
+            }
+            "cursor" => out.cursor = Some(true),
+            "no-cursor" | "hide-cursor" => out.cursor = Some(false),
             "from" => out.from = value_of(inline, argv, &mut idx).and_then(|v| parse_f64(&v)),
             "to" => out.to = value_of(inline, argv, &mut idx).and_then(|v| parse_f64(&v)),
             "codec" => out.codec = value_of(inline, argv, &mut idx),

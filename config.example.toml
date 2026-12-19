@@ -16,6 +16,7 @@ input_pipe = ""          # polecenie piszące surowe klatki na stdout (Wayland!)
                          #   "wf-recorder -c rawvideo -f -"
                          # wymaga podanego width i height
 pipe_format = "bgra"     # format pikseli tego potoku (bgra | nv12 | yuv420p)
+draw_mouse = true        # rysuj kursor w nagraniu (false = czystszy obraz)
 custom_args = ""         # tylko dla capture_backend = "custom":
                          # np. "-f x11grab -i :0.0 -framerate 60"
                          # albo "-f rawvideo -pix_fmt bgra -s 1920x1080 -r 60 -i /tmp/pipe"
@@ -41,6 +42,8 @@ device = "auto"          # auto = pętla systemowa (co gra gra) | none | nazwa u
                          # Linux:   "alsa_output...monitor" albo @DEFAULT_MONITOR@
 mic_device = "none"      # auto = domyślny mikrofon | none | nazwa
 mix = "mix"              # mix = jedna ścieżka (amix) | separate = gra i mikrofon osobno
+game_volume = 1.0        # balans w miksie: 1.0 = bez zmian, 0.0 = cisza, max 4.0
+mic_volume = 1.0         # np. 1.6 gdy mikrofon jest za cichy względem gry
 
 [share]
 thumbnail = true         # miniatura JPEG obok klipu

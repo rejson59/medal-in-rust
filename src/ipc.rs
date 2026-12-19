@@ -69,6 +69,7 @@ fn handle(mut stream: TcpStream, cfg: &Config, shared: &Arc<Shared>, tx: &Sender
         match command.as_str() {
             "PING" => String::from("PONG"),
             "STATUS" => shared.stats.report(),
+            "STATUSJSON" => shared.stats.report_json(),
             "SAVE" => {
                 let seconds = fields
                     .get(2)

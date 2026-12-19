@@ -174,6 +174,10 @@ pub struct Config {
     pub mic_device: String,
     /// `false` = gra+mikrofon zmiksowane (`amix`), `true` = dwie osobne sciezki.
     pub audio_separate: bool,
+    /// Głośność ścieżki gry w miksie (1.0 = bez zmian, 0.0 = cisza).
+    pub game_volume: f32,
+    /// Głośność mikrofonu w miksie (1.0 = bez zmian, 0.0 = cisza).
+    pub mic_volume: f32,
 
     // --- sharing -----------------------------------------------------------
     /// Shell command run after every save; `{file}`, `{thumb}`, `{title}`,
@@ -232,6 +236,7 @@ impl Default for Config {
             input_pipe: String::new(),
             pipe_format: String::from("bgra"),
             custom_args: String::new(),
+            draw_cursor: true,
             encoder: String::from("auto"),
             codec: String::from("h264"),
             ten_bit: false,
@@ -243,6 +248,8 @@ impl Default for Config {
             audio_device: String::from("auto"),
             mic_device: String::from("none"),
             audio_separate: false,
+            game_volume: 1.0,
+            mic_volume: 1.0,
             share_hook: String::new(),
             share_webhook: String::new(),
             thumbnail: true,
@@ -299,6 +306,10 @@ fn parse_u64(value: &str) -> Option<u64> {
 
 fn parse_i32(value: &str) -> Option<i32> {
     unquote(value).trim().parse::<i32>().ok()
+}
+
+fn parse_f32(value: &str) -> Option<f32> {
+    unquote(value).trim().replace(',', ".").parse::<f32>().ok()
 }
 
 fn parse_f64(value: &str) -> Option<f64> {
@@ -391,6 +402,14 @@ impl Config {
                 self.audio_separate = parse_bool(value).ok_or("oczekiwano true/false")?;
                 return Ok(());
             }
+            "audio.game_volume" => {
+                self.game_volume = parse_f32(value).ok_or("oczekiwano liczby")?;
+                return Ok(());
+            }
+            "audio.mic_volume" => {
+                self.mic_volume = parse_f32(value).ok_or("oczekiwano liczby")?;
+                return Ok(());
+            }
             "hotkey.enabled" => {
                 return Ok(());
             }
@@ -440,6 +459,10 @@ impl Config {
             }
             "share.mic_device" => {
                 self.mic_device = unquote(value);
+                return Ok(());
+            }
+            "capture.draw_mouse" | "capture.draw_cursor" | "capture.cursor" => {
+                self.draw_cursor = parse_bool(value).ok_or("oczekiwano true/false")?;
                 return Ok(());
             }
             "capture.custom_args" => {
@@ -594,6 +617,14 @@ impl Config {
         if self.pipe_format.trim().is_empty() {
             self.pipe_format = String::from("bgra");
         }
+        for (name, value) in [("game_volume", self.game_volume), ("mic_volume", self.mic_volume)] {
+            if !value.is_finite() || !(0.0..=4.0).contains(&value) {
+                return Err(format!(
+                    "{} = {} jest poza zakresem (0.0 = cisza, 1.0 = bez zmian, max 4.0)",
+                    name, value
+                ));
+            }
+        }
         if self.capture_backend == "custom" && self.custom_args.trim().is_empty() {
             return Err(String::from(
                 "capture_backend = \"custom\" wymaga capture.custom_args (np. \"-f x11grab -i :0.0\")",
@@ -638,6 +669,7 @@ impl Config {
         let _ = writeln!(s, "max_bitrate_kbps = {}", self.max_bitrate_kbps);
         let _ = writeln!(s, "preset = \"{}\"", self.preset);
         let _ = writeln!(s, "segment_seconds = {}", self.segment_seconds);
+        let _ = writeln!(s, "draw_mouse = {}", self.draw_cursor);
         s.push_str("\n[audio]\n");
         let _ = writeln!(s, "enabled = {}", self.audio_enabled);
         let _ = writeln!(s, "device = \"{}\"", self.audio_device);
@@ -647,6 +679,8 @@ impl Config {
             "mix = \"{}\"",
             if self.audio_separate { "separate" } else { "mix" }
         );
+        let _ = writeln!(s, "game_volume = {:.2}", self.game_volume);
+        let _ = writeln!(s, "mic_volume = {:.2}", self.mic_volume);
         s.push_str("\n[share]\n");
         let _ = writeln!(s, "thumbnail = {}", self.thumbnail);
         let _ = writeln!(s, "notify = {}", self.notify);
@@ -761,6 +795,25 @@ mod tests {
     #[test]
     fn rejects_unknown_profile_setting() {
         let text = "[profiles]\n\"cs2.exe\" = \"fps=120 wat=1\"\n";
+        assert!(Config::from_str_with(text, Config::default()).is_err());
+    }
+
+    #[test]
+    fn parses_volume_and_cursor_settings() {
+        let text = "[capture]\ndraw_mouse = false\n[audio]\nmic_volume = 1.75\ngame_volume = 0.5\n";
+        let cfg = Config::from_str_with(text, Config::default()).unwrap();
+        assert!(!cfg.draw_cursor);
+        assert_eq!(cfg.mic_volume, 1.75);
+        assert_eq!(cfg.game_volume, 0.5);
+        let toml = cfg.to_toml();
+        assert!(toml.contains("draw_mouse = false"));
+        assert!(toml.contains("mic_volume = 1.75"));
+        assert!(toml.contains("game_volume = 0.50"));
+    }
+
+    #[test]
+    fn rejects_volume_out_of_range() {
+        let text = "[audio]\nmic_volume = 9\n";
         assert!(Config::from_str_with(text, Config::default()).is_err());
     }
 

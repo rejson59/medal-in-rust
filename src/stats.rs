@@ -112,6 +112,48 @@ impl Stats {
         self.bytes.load(Ordering::Relaxed) * 8 / 1000 / up
     }
 
+    fn json_escape(text: &str) -> String {
+        let mut out = String::with_capacity(text.len() + 4);
+        for ch in text.chars() {
+            match ch {
+                '"' => out.push_str("\\\""),
+                '\\' => out.push_str("\\\\"),
+                c if (c as u32) < 0x20 => out.push(' '),
+                c => out.push(c),
+            }
+        }
+        out
+    }
+
+    /// Maszynowy stan dla `medal status --json` (overlaye, Stream Deck, skrypty).
+    pub fn report_json(&self) -> String {
+        let load = |value: &AtomicU64| value.load(Ordering::Relaxed);
+        let pipeline = self
+            .pipeline
+            .lock()
+            .map(|text| text.clone())
+            .unwrap_or_default();
+        format!(
+            "{{\"fragments\":{},\"samples\":{},\"bytes\":{},\"ring_bytes\":{},\"saves\":{},\"last_save_ms\":{},\"last_save_bytes\":{},\"restarts\":{},\"buffer_span_ms\":{},\"encoder\":{{\"fps\":{:.2},\"speed\":{:.3},\"bitrate_kbps\":{},\"drop_frames\":{},\"dup_frames\":{},\"encoded_ms\":{}}},\"pipeline\":\"{}\"}}",
+            load(&self.fragments),
+            load(&self.samples),
+            load(&self.bytes),
+            load(&self.ring_bytes),
+            load(&self.saves),
+            load(&self.last_save_ms),
+            load(&self.last_save_bytes),
+            load(&self.restarts),
+            load(&self.buffer_span_ms),
+            load(&self.enc_fps_x100) as f64 / 100.0,
+            load(&self.enc_speed_x1000) as f64 / 1000.0,
+            load(&self.enc_bitrate_kbps),
+            load(&self.drop_frames),
+            load(&self.dup_frames),
+            load(&self.encoded_ms),
+            json_escape(&pipeline)
+        )
+    }
+
     pub fn report(&self) -> String {
         let mut out = String::new();
         out.push_str("medal — status\n");
@@ -150,5 +192,28 @@ impl Stats {
         ));
         out.push_str(&format!("  pipeline         : {}\n", self.pipeline_text()));
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn json_report_has_fields_and_escapes_pipeline() {
+        let stats = Stats::new();
+        stats.add_fragment(1000, 60);
+        stats.restarts.fetch_add(1, Ordering::Relaxed);
+        stats.enc_speed_x1000.store(4321, Ordering::Relaxed);
+        if let Ok(mut pipeline) = stats.pipeline.lock() {
+            pipeline.push_str("x264 \"q\"");
+        }
+        let json = stats.report_json();
+        assert!(json.starts_with('{') && json.ends_with('}'));
+        assert!(json.contains("\"fragments\":1"));
+        assert!(json.contains("\"restarts\":1"));
+        assert!(json.contains("\"speed\":4.321"));
+        assert!(json.contains("\\\""), "cudzyslow w pipeline musi byc zescapowany");
+        assert_eq!(json.matches('{').count(), json.matches('}').count());
     }
 }

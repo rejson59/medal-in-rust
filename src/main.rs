@@ -40,7 +40,7 @@ UZYCIE:
 POLECENIA:
   run            uruchom bufor powtorki (domyslnie) i nasluchuj klawisza
   save           zapisz klip z ostatnich N sekund (dziala na dzialajacym `run`)
-  status         pokaz stan bufora, bitrate, liczbe klipow
+  status         pokaz stan bufora, bitrate, liczbe klipow (--json dla skryptow)
   stop           zatrzymaj `medal run`
   restart        zrestartuj pipeline enkodera
   doctor         diagnostyka: FFmpeg, enkodery GPU, filtry, audio, konfiguracja
@@ -82,6 +82,9 @@ OPCJE:
       --save-as <plik>    gdzie zapisac raport (`-` = na stdout)
       --bench             dolacz pomiar `bench` do raportu
       --matrix            z `bench`: porownaj wszystkie enkodery (NVENC/AMF/QSV/VA-API/x264…)
+      --mic-volume <x>    glosnosc mikrofonu w miksie (0.0-4.0, domyslnie 1.0)
+      --game-volume <x>   glosnosc dzwieku gry w miksie (0.0-4.0, domyslnie 1.0)
+      --no-cursor         nie rysuj kursora w nagraniu (--cursor przywraca)
       --no-hotkey         nie instaluj globalnego skrotu
   -h, --help              ta pomoc
   -V, --version           wersja
@@ -132,7 +135,13 @@ fn run(argv: &[String]) -> i32 {
     match args.command.as_str() {
         "run" | "start" | "record" => session::run(cfg),
         "save" | "clip" => save_command(&cfg, &args),
-        "status" => simple_command(&cfg, "STATUS"),
+        "status" => {
+            if args.json {
+                simple_command(&cfg, "STATUSJSON")
+            } else {
+                simple_command(&cfg, "STATUS")
+            }
+        }
         "stop" | "quit" => simple_command(&cfg, "STOP"),
         "restart" => simple_command(&cfg, "RESTART"),
         "doctor" | "check" | "diagnose" => doctor(&cfg),
@@ -194,6 +203,15 @@ fn load_config(explicit: Option<&Path>) -> Result<Config, String> {
 fn apply_overrides(cfg: &mut Config, args: &cli::Args) {
     if let Some(dir) = &args.output {
         cfg.output_dir = dir.clone();
+    }
+    if let Some(v) = args.mic_volume {
+        cfg.mic_volume = v;
+    }
+    if let Some(v) = args.game_volume {
+        cfg.game_volume = v;
+    }
+    if let Some(v) = args.cursor {
+        cfg.draw_cursor = v;
     }
     if let Some(v) = args.buffer_seconds {
         cfg.buffer_seconds = v;
@@ -574,6 +592,20 @@ fn doctor(cfg: &Config) -> i32 {
         std::env::consts::ARCH
     );
     println!("  katalog klipow: {}", cfg.output_dir.display());
+    println!(
+        "  kursor        : {}",
+        if cfg.draw_cursor {
+            "w nagraniu"
+        } else {
+            "ukryty (draw_mouse = false)"
+        }
+    );
+    if (cfg.game_volume - 1.0).abs() > 0.005 || (cfg.mic_volume - 1.0).abs() > 0.005 {
+        println!(
+            "  balans audio  : gra {:.2} / mikrofon {:.2}",
+            cfg.game_volume, cfg.mic_volume
+        );
+    }
     println!(
         "  bufor         : {:.0}s, szacowany RAM {}",
         cfg.buffer_seconds,
