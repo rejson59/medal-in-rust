@@ -34,6 +34,7 @@ POLECENIA:
   setup          zmierz sprzet i zapisz dopasowany medal.toml (--force nadpisuje)
   autostart      on|off|status — uruchamiaj bufor razem z systemem (--tray: z ikona)
   tray           ikona w zasobniku Windows: zapis klipu, start/stop, folder klipow
+  desktop        uruchom aplikacje okienkowa medal-desktop (Windows: okno, zasobnik)
   trim           przytnij klip bez ponownego kodowania
   rm / rename    usun / zmien nazwe klipu
   config         zapisz domyslny medal.toml
@@ -154,6 +155,7 @@ fn run(argv: &[String]) -> i32 {
         "audio" | "audio-devices" | "devices" => audio_command(&cfg),
         "autostart" => autostart_command(&args),
         "tray" | "ikona" | "tray-icon" => tray_command(&cfg, &args),
+        "desktop" | "okno" | "gui" => desktop_command(),
         "selftest" | "test" => selftest::run(&cfg),
         "config" | "init" => write_default_config(&cfg, args.config.as_deref()),
         "version" => {
@@ -386,6 +388,36 @@ fn report_command(cfg: &Config, args: &cli::Args) -> i32 {
         .clone()
         .or_else(|| args.positional.first().map(std::path::PathBuf::from));
     report::run(cfg, destination, args.bench)
+}
+
+/// `medal desktop` — uruchamia aplikację okienkową leżącą obok CLI.
+///
+/// Instalator stawia oba pliki w jednym katalogu; ścieżka jest liczona od
+/// katalogu `exe`, więc działa niezależnie od tego, skąd wywołano polecenie.
+fn desktop_command() -> i32 {
+    let name = if cfg!(windows) {
+        "medal-desktop.exe"
+    } else {
+        "medal-desktop"
+    };
+    let candidate = paths::exe_dir().join(name);
+    if !candidate.is_file() {
+        eprintln!(
+            "medal: nie znaleziono {} — aplikacja okienkowa jest w paczce desktopowej (Windows).",
+            candidate.display()
+        );
+        return 2;
+    }
+    match std::process::Command::new(&candidate).spawn() {
+        Ok(child) => {
+            println!("medal: uruchomiono okno medal (pid {})", child.id());
+            0
+        }
+        Err(e) => {
+            eprintln!("medal: nie mozna uruchomic {}: {}", candidate.display(), e);
+            1
+        }
+    }
 }
 
 fn tray_command(cfg: &Config, args: &cli::Args) -> i32 {

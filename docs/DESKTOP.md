@@ -31,8 +31,8 @@ okno nigdy nie blokuje się na FFmpeg, sieci ani zapisie klipu.
    * wpis w *Aplikacje i funkcje* z deinstalatorem (`uninstall.exe`).
 
 Ręczne uruchomienie bez instalatora: skopiuj `medal.exe` i `medal-desktop.exe`
-do jednego katalogu i uruchom `medal-desktop.exe`. Program szuka `medal.exe`
-obok siebie (a potem w `PATH`), nigdy „w katalogu bieżącym”.
+do jednego katalogu i uruchom `medal-desktop.exe` (albo `medal desktop`).
+Program szuka `medal.exe` obok siebie (a potem w `PATH`), nigdy „w katalogu bieżącym”.
 
 ## Co jest w interfejsie
 

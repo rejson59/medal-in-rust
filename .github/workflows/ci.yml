@@ -203,12 +203,25 @@ jobs:
         run: |
           '== krok: instalator ==' | Out-File -Append build-desktop.log
           $makensis = Join-Path ${env:ProgramFiles(x86)} 'NSIS\makensis.exe'
-          if (-not (Test-Path $makensis)) { Write-Host 'NSIS niedostepny w obrazie - pomijam'; exit 0 }
+          if (-not (Test-Path $makensis)) {
+            'BLAD: brak NSIS w obrazie' | Tee-Object -FilePath build-desktop.log -Append
+            exit 1
+          }
           & $makensis '/DAPP_VERSION=1.5.0' 'installer\medal.nsi' *>&1 | Tee-Object -FilePath build-desktop.log -Append
-          if ($LASTEXITCODE -ne 0) { "BLAD: makensis kod $LASTEXITCODE" | Out-File -Append build-desktop.log; exit 1 }
+          if ($LASTEXITCODE -ne 0) {
+            "BLAD: makensis kod $LASTEXITCODE" | Tee-Object -FilePath build-desktop.log -Append
+            exit 1
+          }
           $setup = 'dist\medal-desktop-setup.exe'
-          if (-not (Test-Path $setup)) { Write-Host 'instalator nie powstal - pomijam'; exit 0 }
+          if (-not (Test-Path $setup)) {
+            'BLAD: instalator nie powstal' | Tee-Object -FilePath build-desktop.log -Append
+            exit 1
+          }
+          Add-Type -AssemblyName System.Drawing
+          $icon = [System.Drawing.Icon]::ExtractAssociatedIcon((Resolve-Path $setup))
+          if ($null -eq $icon) { throw 'instalator bez ikony' }
           Write-Host "instalator: $((Get-Item $setup).Length) B"
+          "instalator: $((Get-Item $setup).Length) B" | Out-File -Append build-desktop.log
 
       - name: Pakuj binarki desktopowe
         shell: pwsh
@@ -227,7 +240,7 @@ jobs:
           path: |
             medal-windows-desktop.zip
             dist/medal-desktop-setup.exe
-          if-no-files-found: warn
+          if-no-files-found: error
 
       - name: Publikuj log do issue
         if: failure()

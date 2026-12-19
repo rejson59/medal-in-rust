@@ -294,6 +294,23 @@ pub fn start_engine(bus: &Arc<Bus>) {
             )));
             return;
         }
+        // Bez pliku konfiguracji `medal run --config ...` konczy sie bledem,
+        // wiec przy pierwszym uruchomieniu zapisujemy wartosci domyslne.
+        if !config_path.exists() {
+            if let Some(dir) = config_path.parent() {
+                let _ = std::fs::create_dir_all(dir);
+            }
+            match std::fs::write(&config_path, Config::default().to_toml()) {
+                Ok(()) => crate::logging::log_info(
+                    "engine",
+                    &format!("utworzono domyslna konfiguracje {}", config_path.display()),
+                ),
+                Err(error) => crate::logging::log_warn(
+                    "engine",
+                    &format!("nie mozna zapisac {}: {error}", config_path.display()),
+                ),
+            }
+        }
         let Some(cli) = paths::cli_exe() else {
             bus.post(Event::Control(Err(
                 "Nie znaleziono medal.exe obok aplikacji — bufor nie wystartuje. Zainstaluj ponownie."

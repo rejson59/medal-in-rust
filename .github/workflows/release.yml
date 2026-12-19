@@ -72,19 +72,40 @@ jobs:
           Remove-Item -Recurse -Force $stage -ErrorAction SilentlyContinue
           New-Item -ItemType Directory $stage | Out-Null
           Copy-Item target/release/medal.exe $stage
+          Copy-Item target/release/medal-desktop.exe $stage
           Copy-Item README.md, config.example.toml $stage
           if (Test-Path LICENSE) { Copy-Item LICENSE $stage }
           Copy-Item docs $stage -Recurse
           Compress-Archive -Path $stage -DestinationPath "medal-$slug.zip" -Force
           Get-ChildItem "medal-$slug.zip"
 
+      - name: Instalator Windows (NSIS: menu Start, pulpit, deinstalacja)
+        if: matrix.kind == 'zip'
+        shell: pwsh
+        run: |
+          $makensis = Join-Path ${env:ProgramFiles(x86)} 'NSIS\makensis.exe'
+          if (-not (Test-Path $makensis)) { throw "brak NSIS w obrazie: $makensis" }
+          $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          Write-Host "wersja instalatora: $version"
+          & $makensis "/DAPP_VERSION=$version" 'installer\medal.nsi'
+          if ($LASTEXITCODE -ne 0) { throw "makensis zakonczyl sie kodem $LASTEXITCODE" }
+          $setup = 'dist\medal-desktop-setup.exe'
+          if (-not (Test-Path $setup)) { throw "brak instalatora $setup" }
+          Write-Host "instalator: $((Get-Item $setup).Length) B"
+          # Zasoby instalatora: ikona i wersja (te same co w aplikacji).
+          Add-Type -AssemblyName System.Drawing
+          $icon = [System.Drawing.Icon]::ExtractAssociatedIcon((Resolve-Path $setup))
+          if ($null -eq $icon) { throw 'instalator bez ikony' }
+
       - name: Suma kontrolna
         shell: bash
         run: |
           set -euo pipefail
           if [ "${{ runner.os }}" = "Windows" ]; then
-            file=$(ls medal-*.zip)
-            sha256sum "$file" > "$file.sha256"
+            for file in medal-*.zip dist/medal-desktop-setup.exe; do
+              [ -f "$file" ] || continue
+              sha256sum "$file" > "$(basename "$file").sha256"
+            done
           elif [ "${{ runner.os }}" = "macOS" ]; then
             file=$(ls medal-*.tar.gz)
             shasum -a 256 "$file" > "$file.sha256"
@@ -101,6 +122,8 @@ jobs:
             medal-${{ matrix.slug }}.tar.gz
             medal-${{ matrix.slug }}.zip
             medal-${{ matrix.slug }}.*.sha256
+            dist/medal-desktop-setup.exe
+            medal-desktop-setup.exe.sha256
           if-no-files-found: ignore
 
   publish:
@@ -146,7 +169,15 @@ jobs:
           cat > notes-body.md <<'EOF'
           Gotowe binarki medala. Bez Rusta, bez kompilacji.
 
-          ## Instalacja (Windows)
+          ## Instalacja (Windows, okno + zasobnik)
+          1. Pobierz i uruchom `medal-desktop-setup.exe` — instalator bez UAC tworzy
+             skrót w menu Start (ikona z `.exe`), opcjonalny skrót na pulpicie
+             i deinstalator. Bufor działa w tle, okno jest opcjonalne.
+          2. W oknie: **Start → Uruchom bufor**, w grze `F8` zapisuje klip.
+          3. Aktualizacje: zakładka **Aktualizacje** (GitHub Releases) albo
+             `medal-desktop.exe --update-check`.
+
+          ## Instalacja (Windows, sama konsola)
           1. Pobierz `medal-windows-x86_64.zip`, rozpakuj np. do `C:\Tools\medal`.
           2. Zainstaluj FFmpeg: `winget install Gyan.FFmpeg` (albo wrzuć `ffmpeg.exe` do `PATH`).
           3. `medal.exe setup` — zmierzy sprzęt i zapisze `medal.toml`.

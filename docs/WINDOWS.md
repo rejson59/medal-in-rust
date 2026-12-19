@@ -1,5 +1,9 @@
 # medal na Windows — od zera do klipu
 
+> Szukasz okna zamiast terminala? Zainstaluj **`medal-desktop-setup.exe`** —
+> natywna aplikacja z zasobnikiem, motywami i aktualizacjami. Opis:
+> [`DESKTOP.md`](DESKTOP.md). Dalej opisana jest ścieżka CLI.
+
 Wszystko poniżej to jedna sesja, ~10 minut. Każdy krok kończy się czymś, co można sprawdzić.
 
 ## 1. FFmpeg (wymagany)
