@@ -198,16 +198,46 @@ jobs:
           }
           if ($code -ne 0) { Write-Host "aktualizacje niedostepne w tej sesji CI (kod $code) - nie blokuje builda" }
 
+      - name: NSIS (instalator) — dostepny albo doinstalowany
+        shell: pwsh
+        run: |
+          '== krok: NSIS ==' | Out-File -Append build-desktop.log
+          $candidates = @(
+            (Join-Path ${env:ProgramFiles(x86)} 'NSIS\makensis.exe'),
+            (Join-Path $env:ProgramFiles 'NSIS\makensis.exe')
+          )
+          foreach ($candidate in $candidates) {
+            if (Test-Path $candidate) { Write-Host "NSIS: $candidate"; exit 0 }
+          }
+          Write-Host 'NSIS nieobecny w obrazie - instaluje przez chocolatey'
+          choco install nsis -y --no-progress 2>&1 | Tee-Object -FilePath build-desktop.log -Append
+          foreach ($candidate in $candidates) {
+            if (Test-Path $candidate) { Write-Host "NSIS po instalacji: $candidate"; exit 0 }
+          }
+          'BLAD: nie udalo sie zainstalowac NSIS' | Tee-Object -FilePath build-desktop.log -Append
+          exit 1
+
       - name: Instalator NSIS (Start Menu, pulpit, deinstalacja)
         shell: pwsh
         run: |
           '== krok: instalator ==' | Out-File -Append build-desktop.log
-          $makensis = Join-Path ${env:ProgramFiles(x86)} 'NSIS\makensis.exe'
-          if (-not (Test-Path $makensis)) {
-            'BLAD: brak NSIS w obrazie' | Tee-Object -FilePath build-desktop.log -Append
+          $candidates = @(
+            (Join-Path ${env:ProgramFiles(x86)} 'NSIS\makensis.exe'),
+            (Join-Path $env:ProgramFiles 'NSIS\makensis.exe')
+          )
+          $makensis = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $makensis) {
+            $command = Get-Command makensis.exe -ErrorAction SilentlyContinue
+            if ($command) { $makensis = $command.Source }
+          }
+          if (-not $makensis) {
+            'BLAD: brak makensis' | Tee-Object -FilePath build-desktop.log -Append
             exit 1
           }
-          & $makensis '/DAPP_VERSION=1.5.0' 'installer\medal.nsi' *>&1 | Tee-Object -FilePath build-desktop.log -Append
+          Write-Host "makensis: $makensis"
+          $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          Write-Host "wersja instalatora: $version"
+          & $makensis "/DAPP_VERSION=$version" 'installer\medal.nsi' *>&1 | Tee-Object -FilePath build-desktop.log -Append
           if ($LASTEXITCODE -ne 0) {
             "BLAD: makensis kod $LASTEXITCODE" | Tee-Object -FilePath build-desktop.log -Append
             exit 1
@@ -219,7 +249,10 @@ jobs:
           }
           Add-Type -AssemblyName System.Drawing
           $icon = [System.Drawing.Icon]::ExtractAssociatedIcon((Resolve-Path $setup))
-          if ($null -eq $icon) { throw 'instalator bez ikony' }
+          if ($null -eq $icon) {
+            'BLAD: instalator bez ikony' | Tee-Object -FilePath build-desktop.log -Append
+            exit 1
+          }
           Write-Host "instalator: $((Get-Item $setup).Length) B"
           "instalator: $((Get-Item $setup).Length) B" | Out-File -Append build-desktop.log
 

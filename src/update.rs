@@ -816,6 +816,62 @@ mod http {
         }
     }
 
+    /// Kod statusu HTTP jako liczba (WinHTTP zwraca go jako napis UTF-16).
+    unsafe fn query_status(request: Hinternet) -> u32 {
+        let mut buffer = [0u8; 64];
+        let mut length = buffer.len() as u32;
+        let mut index = 0u32;
+        let ok = WinHttpQueryHeaders(
+            request,
+            QUERY_STATUS_CODE,
+            ptr::null(),
+            buffer.as_mut_ptr() as *mut c_void,
+            &mut length,
+            &mut index,
+        );
+        if ok == 0 {
+            return 0;
+        }
+        let units: Vec<u16> = buffer
+            .chunks_exact(2)
+            .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+            .take_while(|unit| *unit != 0)
+            .collect();
+        String::from_utf16_lossy(&units).trim().parse::<u32>().unwrap_or(0)
+    }
+
+    /// Surowa odpowiedź nagłówków (do diagnostyki limitu GitHub).
+    unsafe fn query_headers(request: Hinternet) -> String {
+        let mut length = 0u32;
+        let mut index = 0u32;
+        let _ = WinHttpQueryHeaders(
+            request,
+            QUERY_RAW_HEADERS,
+            ptr::null(),
+            ptr::null_mut(),
+            &mut length,
+            &mut index,
+        );
+        if length < 2 {
+            return String::new();
+        }
+        let mut buffer = vec![0u16; (length as usize) / 2 + 2];
+        let mut again = length;
+        let mut index = 0u32;
+        if WinHttpQueryHeaders(
+            request,
+            QUERY_RAW_HEADERS,
+            ptr::null(),
+            buffer.as_mut_ptr() as *mut c_void,
+            &mut again,
+            &mut index,
+        ) == 0
+        {
+            return String::new();
+        }
+        String::from_utf16_lossy(&buffer)
+    }
+
     unsafe fn close(handle: Hinternet) {
         if !handle.is_null() {
             WinHttpCloseHandle(handle);
@@ -880,55 +936,8 @@ mod http {
                 close(session);
                 return Err(UpdateError::Network(format!("odpowiedź {:#x}", error)));
             }
-            let mut status = [0u8; 4];
-            let mut status_len = 4u32;
-            let mut index = 0u32;
-            let _ = WinHttpQueryHeaders(
-                request,
-                QUERY_STATUS_CODE,
-                ptr::null(),
-                status.as_mut_ptr() as *mut c_void,
-                &mut status_len,
-                &mut index,
-            );
-            let status_code = String::from_utf16_lossy(
-                &status
-                    .chunks_exact(2)
-                    .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
-                    .take_while(|unit| *unit != 0)
-                    .collect::<Vec<u16>>(),
-            )
-            .parse::<u32>()
-            .unwrap_or(0);
-            let mut header_len = 0u32;
-            let mut header_index = 0u32;
-            let _ = WinHttpQueryHeaders(
-                request,
-                QUERY_RAW_HEADERS,
-                ptr::null(),
-                ptr::null_mut(),
-                &mut header_len,
-                &mut header_index,
-            );
-            let headers_text = if header_len >= 2 {
-                let mut buffer = vec![0u16; (header_len as usize) / 2 + 2];
-                let mut again = header_len;
-                if WinHttpQueryHeaders(
-                    request,
-                    QUERY_RAW_HEADERS,
-                    ptr::null(),
-                    buffer.as_mut_ptr() as *mut c_void,
-                    &mut again,
-                    &mut header_index,
-                ) != 0
-                {
-                    String::from_utf16_lossy(&buffer)
-                } else {
-                    String::new()
-                }
-            } else {
-                String::new()
-            };
+            let status_code = query_status(request);
+            let headers_text = query_headers(request);
             let mut body = Vec::new();
             let mut chunk = vec![0u8; 64 * 1024];
             loop {
@@ -1033,26 +1042,7 @@ mod http {
                 cleanup(request);
                 return Err(UpdateError::Network(format!("odpowiedź {:#x}", error)));
             }
-            let mut status = [0u8; 4];
-            let mut status_len = 4u32;
-            let mut index = 0u32;
-            let _ = WinHttpQueryHeaders(
-                request,
-                QUERY_STATUS_CODE,
-                ptr::null(),
-                status.as_mut_ptr() as *mut c_void,
-                &mut status_len,
-                &mut index,
-            );
-            let code = String::from_utf16_lossy(
-                &status
-                    .chunks_exact(2)
-                    .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
-                    .take_while(|unit| *unit != 0)
-                    .collect::<Vec<u16>>(),
-            )
-            .parse::<u32>()
-            .unwrap_or(0);
+            let code = query_status(request);
             if !(200..=299).contains(&code) {
                 cleanup(request);
                 return Err(match code {
