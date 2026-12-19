@@ -461,7 +461,7 @@ mod imp {
     }
 
     fn open_clips() {
-        let dir = with_state(|state| state.cfg.clips_dir.clone());
+        let dir = with_state(|state| state.cfg.output_dir.clone());
         if let Some(dir) = dir {
             let _ = Command::new("explorer").arg(dir).spawn();
         }

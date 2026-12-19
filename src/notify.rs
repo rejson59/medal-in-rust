@@ -3,7 +3,9 @@
 //! A system beep is enough to know the hotkey worked (a clipper must not steal
 //! focus); where a notification daemon exists we also post a short toast.
 
+#[cfg(not(windows))]
 use crate::ffmpeg::find_binary;
+#[cfg(not(windows))]
 use std::process::Command;
 
 /// Signature click that the clip landed.
