@@ -47,6 +47,7 @@ POLECENIA:
   report         paczka diagnostyczna do zgloszenia (config bez sekretow, doctor, audio, status)
   selftest       test calego pipeline na syntetycznym zrodle (bez gry)
   bench          pomiar narzutu: predkosc enkodera, bitrate, RAM bufora, czas zapisu
+                 (--matrix: porownanie wszystkich enkoderow na tej maszynie)
   clips          lista zapisanych klipow
   browse         przegladarka klipow w terminalu (podglad klatki, Enter/r/d, q)
   open [nr]      otworz klip (domyslnie ostatni) w systemowym odtwarzaczu
@@ -80,6 +81,7 @@ OPCJE:
       --port <n>          port sterowania TCP (domyslnie 42173)
       --save-as <plik>    gdzie zapisac raport (`-` = na stdout)
       --bench             dolacz pomiar `bench` do raportu
+      --matrix            z `bench`: porownaj wszystkie enkodery (NVENC/AMF/QSV/VA-API/x264…)
       --no-hotkey         nie instaluj globalnego skrotu
   -h, --help              ta pomoc
   -V, --version           wersja
@@ -135,7 +137,13 @@ fn run(argv: &[String]) -> i32 {
         "restart" => simple_command(&cfg, "RESTART"),
         "doctor" | "check" | "diagnose" => doctor(&cfg),
         "report" | "zglos" | "raport" => report_command(&cfg, &args),
-        "bench" | "benchmark" => bench::run(&cfg, args.seconds.unwrap_or(15.0)),
+        "bench" | "benchmark" => {
+            if args.matrix {
+                bench::matrix(&cfg, args.seconds.unwrap_or(5.0))
+            } else {
+                bench::run(&cfg, args.seconds.unwrap_or(15.0))
+            }
+        }
         "clips" | "list" | "library" => clips_command(&cfg, &args),
         "browse" | "tui" | "przegladaj" | "browser" => tui::browse(&cfg),
         "trim" | "cut" => trim_command(&cfg, &args),

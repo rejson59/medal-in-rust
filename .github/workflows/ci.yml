@@ -150,6 +150,10 @@ jobs:
         shell: bash
         run: ./target/release/medal bench --seconds 5 2>&1 | tee -a build.log || true
 
+      - name: Bench --matrix (porownanie enkoderow)
+        shell: bash
+        run: ./target/release/medal bench --matrix --seconds 3 2>&1 | tee -a build.log || true
+
       - name: Setup (auto-dopasowanie konfiguracji)
         shell: bash
         run: |
@@ -209,7 +213,7 @@ jobs:
           {
             echo "### ✅ selftest OK (commit \`${GITHUB_SHA:0:8}\`, ${{ runner.os }})"
             echo '```'
-            grep -E "^\[selftest\]|^\[bench\]|^\[setup\]|^medal |^medal:|^przycieto|^browse|^raport:|^autostart|^dalej" build.log | tail -48 || true
+            grep -E "^\[selftest\]|^\[bench\]|^\[matrix\]|^\[setup\]|^medal |^medal:|^przycieto|^browse|^raport:|^autostart|^dalej" build.log | tail -48 || true
             echo '```'
           } > comment.md
           jq -n --rawfile body comment.md '{body: $body}' > payload.json
