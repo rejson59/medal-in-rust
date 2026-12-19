@@ -262,7 +262,21 @@ medal selftest   # syntetyczne 720p60 -> bufor -> klip -> ponowny parse pliku
 medal bench      # realny zapas enkodera (x realtime), bitrate, RAM bufora, czas zapisu
 medal audio      # urządzenia audio: pętla systemowa vs mikrofony
 medal status     # na żywo: fps enkodera, zapas (speed), drop_frames, bitrate, bufor
+medal report     # wszystko powyższe w jednym pliku do wysłania (sekrety ukryte)
 ```
+
+### `medal report` — jedna paczka zamiast pięciu zrzutów ekranu
+
+```bash
+medal report                  # -> medal-report-2026-12-19_18-30-05.txt
+medal report --bench          # + pomiar bench (wolniejsze, dokładniejsze)
+medal report --save-as -      # na stdout, np. do schowka
+```
+
+Raport zawiera: wersję i system, GPU (Windows: `Win32_VideoController`, Linux: `/sys/class/drm`),
+konfigurację **bez sekretów** (token sterowania, webhook i hook → `«ukryte»`, katalog domowy → `~`),
+pełny `doctor`, listę urządzeń audio, `status` oraz podsumowanie biblioteki klipów. To wystarcza,
+żeby zdiagnozować „czemu u mnie nie działa” bez zgadywania.
 
 `selftest` nie potrzebuje gry: generuje obraz, przetwarza go całym pipeline'em i sprawdza, czy
 zapisany plik jest poprawnym, odtwarzalnym MP4 (obecność `ftyp`/`moov`/`mdat`, re-parse `moov`

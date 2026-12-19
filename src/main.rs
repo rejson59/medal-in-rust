@@ -17,6 +17,7 @@ mod ipc;
 mod mp4;
 mod notify;
 mod progress;
+mod report;
 mod ring;
 mod selftest;
 mod session;
@@ -43,6 +44,7 @@ POLECENIA:
   stop           zatrzymaj `medal run`
   restart        zrestartuj pipeline enkodera
   doctor         diagnostyka: FFmpeg, enkodery GPU, filtry, audio, konfiguracja
+  report         paczka diagnostyczna do zgloszenia (config bez sekretow, doctor, audio, status)
   selftest       test calego pipeline na syntetycznym zrodle (bez gry)
   bench          pomiar narzutu: predkosc enkodera, bitrate, RAM bufora, czas zapisu
   clips          lista zapisanych klipow
@@ -76,6 +78,8 @@ OPCJE:
       --quality <1-51>    stalosc jakosci (CQ/QP/CRF, mniej = lepiej)
       --output <katalog>  katalog na klipy
       --port <n>          port sterowania TCP (domyslnie 42173)
+      --save-as <plik>    gdzie zapisac raport (`-` = na stdout)
+      --bench             dolacz pomiar `bench` do raportu
       --no-hotkey         nie instaluj globalnego skrotu
   -h, --help              ta pomoc
   -V, --version           wersja
@@ -130,6 +134,7 @@ fn run(argv: &[String]) -> i32 {
         "stop" | "quit" => simple_command(&cfg, "STOP"),
         "restart" => simple_command(&cfg, "RESTART"),
         "doctor" | "check" | "diagnose" => doctor(&cfg),
+        "report" | "zglos" | "raport" => report_command(&cfg, &args),
         "bench" | "benchmark" => bench::run(&cfg, args.seconds.unwrap_or(15.0)),
         "clips" | "list" | "library" => clips_command(&cfg, &args),
         "browse" | "tui" | "przegladaj" | "browser" => tui::browse(&cfg),
@@ -302,6 +307,15 @@ fn simple_command(cfg: &Config, command: &str) -> i32 {
             1
         }
     }
+}
+
+fn report_command(cfg: &Config, args: &cli::Args) -> i32 {
+    // `medal report -` pisze na stdout, `medal report plik.txt` do pliku.
+    let destination = args
+        .save_as
+        .clone()
+        .or_else(|| args.positional.first().map(std::path::PathBuf::from));
+    report::run(cfg, destination, args.bench)
 }
 
 fn tray_command(cfg: &Config, args: &cli::Args) -> i32 {

@@ -124,6 +124,15 @@ tylko sterowany z ikony przy zegarze:
 ## Co pokazać, gdy coś nie działa
 
 ```powershell
+.\medal.exe report              # jeden plik: doctor + audio + status + config
+.\medal.exe report --bench      # to samo z pomiarem wydajności
+.\medal.exe report --save-as -  # na ekran (np. do skopiowania)
+```
+
+Raport sam ukrywa token sterowania, webhook i nazwę użytkownika w ścieżkach — można go
+wkleić do zgłoszenia bez czyszczenia. Starszy sposób (dwa pliki):
+
+```powershell
 .\medal.exe doctor > doctor.txt
 .\medal.exe bench  > bench.txt
 ```

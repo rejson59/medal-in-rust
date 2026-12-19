@@ -228,6 +228,12 @@ W pętli sesji co ~10 tyknięć (2 s) czytamy proces okna z fokusem (`GetForegro
 pasuje inny profil niż aktywny — restart pipeline'u z nałożonymi ustawieniami. Bufor (okno
 pierścienia) celowo **nie** jest częścią profilu, żeby nie alokować RAM-u od nowa.
 
+**Raport diagnostyczny.** `medal report` (`src/report.rs`) nie duplikuje logiki `doctor`:
+uruchamia *to samo binarke* z `doctor`/`audio`/`status`/`bench` i zbiera stdout, wiec raport nie
+moze sie rozjechac z tym, co widzi uzytkownik. Sekrety sa czyszczone na poziomie `Config`
+(`control_token`, `share_webhook`, `share_hook` -> `«ukryte»`), a sciezka domowa zamieniana na `~`.
+Kazda sekcja jest ucinana do 220 linii, zeby raport nie puchl.
+
 ## 12. Weryfikacja
 
 Format został sprawdzony na prawdziwym strumieniu FFmpeg 9.0 (`testsrc2` + `libx264`,
