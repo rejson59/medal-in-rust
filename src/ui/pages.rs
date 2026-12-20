@@ -74,7 +74,7 @@ impl App {
 
         let mut y = sidebar.top + self.px(18);
         let item_h = self.px(38);
-        let items: [Page; 5] = Page::nav();
+        let items: [Page; 6] = Page::nav();
         for page in items {
             let item = Rect::new(
                 sidebar.left + self.px(12),
