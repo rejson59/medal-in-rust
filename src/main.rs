@@ -38,6 +38,8 @@ POLECENIA:
   overlay        pokaz powiadomienie nakladki nad gra (test: --title --detail --seconds)
   share          wyslij klip do chmury (Supabase Storage) i wypisz link do udostepnienia
   trim           przytnij klip bez ponownego kodowania
+  gif            eksportuj wycinek do GIF-a (paleta 256 kolorów)
+  poster         ustaw klatkę okładki (miniatury) klipu
   rm / rename    usun / zmien nazwe klipu
   config         zapisz domyslny medal.toml
 
@@ -52,8 +54,10 @@ OPCJE:
       --audio <nazwa>     auto|none|<nazwa petli systemowej>
       --no-audio          nagrywaj bez dzwieku
       --separate-audio  gra i mikrofon jako dwie osobne sciezki
-      --from <sek>      trim: poczatek wycinka
-      --to <sek>        trim: koniec wycinka
+      --from <sek>      trim/gif: poczatek wycinka
+      --to <sek>        trim/gif: koniec wycinka
+      --at <sek>        poster: moment klatki okladki (domyslnie 1 s)
+      --width <px>      gif: szerokosc (domyslnie 480), --fps: klatki (domyslnie 15)
       --json            clips: wynik w JSON
       --backend <nazwa>   auto|ddagrab|gdigrab|x11grab|kmsgrab|custom
       --fps <n>           liczba klatek na sekunde przechwytywania
@@ -149,6 +153,8 @@ fn run(argv: &[String]) -> i32 {
         "clips" | "list" | "library" => clips_command(&cfg, &args),
         "browse" | "tui" | "przegladaj" | "browser" => tui::browse(&cfg),
         "trim" | "cut" => trim_command(&cfg, &args),
+        "gif" => gif_command(&cfg, &args),
+        "poster" | "okladka" | "cover" => poster_command(&cfg, &args),
         "rm" | "remove" | "delete" => rm_command(&cfg, &args),
         "rename" | "mv" | "title" => rename_command(&cfg, &args),
         "setup" | "wizard" => {
@@ -642,6 +648,74 @@ fn trim_command(cfg: &Config, args: &cli::Args) -> i32 {
     match share::trim(&ff, &source, from, args.to, args.title.as_deref()) {
         Ok(path) => {
             println!("przycieto: {}", path.display());
+            0
+        }
+        Err(e) => {
+            eprintln!("medal: {}", e);
+            1
+        }
+    }
+}
+
+fn gif_command(cfg: &Config, args: &cli::Args) -> i32 {
+    let request = args
+        .positional
+        .first()
+        .cloned()
+        .unwrap_or_else(|| String::from("last"));
+    let source = match share::resolve_clip(cfg, &request) {
+        Ok(path) => path,
+        Err(e) => {
+            eprintln!("medal: {}", e);
+            return 1;
+        }
+    };
+    let ff = match ffmpeg::Ffmpeg::detect(cfg) {
+        Ok(ff) => ff,
+        Err(e) => {
+            eprintln!("medal: {}", e);
+            return 2;
+        }
+    };
+    let from = args.from.unwrap_or(0.0);
+    let fps = args.fps.unwrap_or(15);
+    let width = args.width.unwrap_or(480);
+    match share::export_gif(&ff, &source, from, args.to, fps, width) {
+        Ok(path) => {
+            println!("gif: {}", path.display());
+            0
+        }
+        Err(e) => {
+            eprintln!("medal: {}", e);
+            1
+        }
+    }
+}
+
+fn poster_command(cfg: &Config, args: &cli::Args) -> i32 {
+    let request = args
+        .positional
+        .first()
+        .cloned()
+        .unwrap_or_else(|| String::from("last"));
+    let source = match share::resolve_clip(cfg, &request) {
+        Ok(path) => path,
+        Err(e) => {
+            eprintln!("medal: {}", e);
+            return 1;
+        }
+    };
+    let ff = match ffmpeg::Ffmpeg::detect(cfg) {
+        Ok(ff) => ff,
+        Err(e) => {
+            eprintln!("medal: {}", e);
+            return 2;
+        }
+    };
+    let at = args.at.or(args.from).unwrap_or(1.0);
+    match share::set_poster(&ff, &source, at) {
+        Ok(path) => {
+            println!("okladka: {}", path.display());
             0
         }
         Err(e) => {

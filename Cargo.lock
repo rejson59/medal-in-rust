@@ -4,4 +4,4 @@ version = 3
 
 [[package]]
 name = "medal"
-version = "1.7.2"
+version = "1.8.0"

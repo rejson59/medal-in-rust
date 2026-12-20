@@ -3,6 +3,30 @@
 Wersjonowanie: `MAJOR.MINOR.PATCH` — każda wersja to gotowe binarki w
 [Releases](https://github.com/rejson59/medal-in-rust/releases) z `SHA256SUMS.txt`.
 
+## [1.8.0] — 2026-12-19
+
+**Nowe**
+
+- **Edytor klipu z osią czasu**: pod podglądem jest timeline z dwoma uchwytami
+  (`od` i `do`), które przeciąga się myszą — zakres pokazuje się na żywo
+  w nagłówku karty (`12,4 s – 27,9 s · 15,5 s`). Obok szybkie zakresy
+  5/15/30 s / „Całość”.
+- **Eksport GIF** (`medal gif`, przycisk **GIF**): wycinek trafia do GIF-a
+  przez `palettegen` + `paletteuse` z ditheringiem (256 kolorów, 15 kl./s,
+  480 px — powyżej tego plik rośnie bez widocznej poprawy). Wynik ląduje
+  obok klipu jako `…_gif-OD-DO.gif`.
+- **Klatka okładki** (`medal poster`, przycisk **Okładka**): z miejsca
+  wskazanego uchwytem powstaje nowy `plik.jpg` (960 px, jakość 3), więc
+  biblioteka od razu pokazuje inną miniaturę.
+- `medal gif [klip|latest] --from --to --fps --width`,
+  `medal poster [klip|latest] --at`; kroki weryfikacyjne w CI sprawdzają,
+  że GIF ma realne klatki (> 2 kB), a okładka istnieje.
+
+**Poprawki**
+
+- Karta edytora ma 124 px i osobny rząd akcji — uchwyty nie kolidują
+  z przyciskami szybkich zakresów przy węższym oknie.
+
 ## [1.7.2] — 2026-12-19
 
 **Nowe**

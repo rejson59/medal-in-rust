@@ -439,6 +439,67 @@ fn engine_log_tail(path: &Path, count: usize) -> String {
     lines.join(" ")
 }
 
+/// Eksport wycinka do GIF-a w tle (paleta 256 kolorów, 15 kl./s, 480 px).
+pub fn export_gif(bus: &Arc<Bus>, path: PathBuf, from: f64, to: f64) {
+    let bus = Arc::clone(bus);
+    spawn(move || {
+        let (_, loaded) = load_config();
+        let cfg = loaded.unwrap_or_default();
+        let ffmpeg = match crate::ffmpeg::Ffmpeg::detect(&cfg) {
+            Ok(ffmpeg) => ffmpeg,
+            Err(error) => {
+                bus.post(Event::Toast(error, ToastKind::Error));
+                return;
+            }
+        };
+        let end = if to > from { Some(to) } else { None };
+        match crate::share::export_gif(&ffmpeg, &path, from, end, 15, 480) {
+            Ok(out) => {
+                let bytes = out.metadata().map(|meta| meta.len()).unwrap_or_default();
+                bus.post(Event::Toast(
+                    format!(
+                        "GIF gotowy: {} ({})",
+                        out.file_name()
+                            .map(|name| name.to_string_lossy().into_owned())
+                            .unwrap_or_default(),
+                        crate::ui::app::human_bytes(bytes)
+                    ),
+                    ToastKind::Success,
+                ));
+                bus.post(Event::RefreshRequest);
+            }
+            Err(error) => bus.post(Event::Toast(error, ToastKind::Error)),
+        }
+    });
+}
+
+/// Ustawia klatkę okładki klipu (podmienia `plik.jpg` widoczny w bibliotece).
+pub fn set_poster(bus: &Arc<Bus>, path: PathBuf, at: f64) {
+    let bus = Arc::clone(bus);
+    spawn(move || {
+        let (_, loaded) = load_config();
+        let cfg = loaded.unwrap_or_default();
+        let ffmpeg = match crate::ffmpeg::Ffmpeg::detect(&cfg) {
+            Ok(ffmpeg) => ffmpeg,
+            Err(error) => {
+                bus.post(Event::Toast(error, ToastKind::Error));
+                return;
+            }
+        };
+        match crate::share::set_poster(&ffmpeg, &path, at) {
+            Ok(out) => {
+                bus.post(Event::Toast(
+                    format!("Okładka ustawiona ({:.1} s).", at),
+                    ToastKind::Success,
+                ));
+                crate::logging::log_info("ui", &format!("okladka: {}", out.display()));
+                bus.post(Event::RefreshRequest);
+            }
+            Err(error) => bus.post(Event::Toast(error, ToastKind::Error)),
+        }
+    });
+}
+
 pub fn stop_engine(bus: &Arc<Bus>) {
     let bus = Arc::clone(bus);
     spawn(move || {

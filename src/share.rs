@@ -445,6 +445,92 @@ pub fn trim(
     Ok(out)
 }
 
+/// Eksport wycinka `[from, to)` do GIF-a.
+///
+/// Dwie fazy w jednym przebiegu FFmpeg: `palettegen` liczy optymalną paletę
+/// z 256 kolorami dla tego materiału, `paletteuse` nanosi ją z ditheringiem.
+/// Bez tego GIF ma pasy zamiast gradientów. Domyślnie 15 kl./s i 480 px —
+/// powyżej tego GIF rośnie do dziesiątek megabajtów bez widocznej poprawy.
+pub fn export_gif(
+    ff: &Ffmpeg,
+    source: &Path,
+    from: f64,
+    to: Option<f64>,
+    fps: u32,
+    width: u32,
+) -> Result<PathBuf, String> {
+    let from = from.max(0.0);
+    let duration = match to {
+        Some(end) if end > from => Some(end - from),
+        Some(_) => return Err(String::from("koniec wycinka musi być większy od początku")),
+        None => None,
+    };
+    let fps = fps.clamp(5, 30);
+    let width = width.clamp(160, 960) / 2 * 2;
+    let stem = source
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().to_string())
+        .unwrap_or_else(|| String::from("clip"));
+    let suffix = match duration {
+        Some(duration) => format!("gif-{:.0}-{:.0}", from, from + duration),
+        None => format!("gif-od-{:.0}", from),
+    };
+    let out = source.with_file_name(format!("{stem}_{suffix}.gif"));
+    let filter = format!(
+        "fps={fps},scale={width}:-2:flags=lanczos,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=sierra2_4a"
+    );
+    let mut command = Command::new(&ff.path);
+    command.args(["-hide_banner", "-v", "error", "-y", "-nostdin"]);
+    if from > 0.0 {
+        command.arg("-ss").arg(format!("{from:.3}"));
+    }
+    command.arg("-i").arg(source);
+    if let Some(duration) = duration {
+        command.arg("-t").arg(format!("{duration:.3}"));
+    }
+    command.args(["-filter_complex", &filter, "-loop", "0"]);
+    command.arg(&out);
+    let output = command
+        .output()
+        .map_err(|e| format!("nie można uruchomić FFmpeg: {e}"))?;
+    if !output.status.success() {
+        let err = String::from_utf8_lossy(&output.stderr);
+        let short: String = err.trim().chars().take(200).collect();
+        return Err(format!("eksport GIF nie powiódł się: {short}"));
+    }
+    if !out.is_file() {
+        return Err(String::from("FFmpeg nie utworzył pliku GIF"));
+    }
+    Ok(out)
+}
+
+/// Ustawia klatkę okładki (miniaturę) klipu na wybrany moment.
+///
+/// Zapisuje `plik.jpg` obok klipu — dokładnie ten plik, który biblioteka
+/// pokazuje na kartach, więc zmiana jest widoczna od razu po odświeżeniu.
+pub fn set_poster(ff: &Ffmpeg, source: &Path, at: f64) -> Result<PathBuf, String> {
+    let out = thumbnail_path(source);
+    let seek = if at.is_finite() && at > 0.0 { at } else { 0.0 };
+    let mut command = Command::new(&ff.path);
+    command.args(["-hide_banner", "-v", "error", "-y", "-nostdin"]);
+    command.arg("-ss").arg(format!("{seek:.3}"));
+    command.arg("-i").arg(source);
+    command.args(["-frames:v", "1", "-vf", "scale=960:-2", "-q:v", "3"]);
+    command.arg(&out);
+    let output = command
+        .output()
+        .map_err(|e| format!("nie można uruchomić FFmpeg: {e}"))?;
+    if !output.status.success() {
+        let err = String::from_utf8_lossy(&output.stderr);
+        let short: String = err.trim().chars().take(200).collect();
+        return Err(format!("nie udało się zapisać okładki: {short}"));
+    }
+    if !out.is_file() {
+        return Err(String::from("FFmpeg nie utworzył pliku okładki"));
+    }
+    Ok(out)
+}
+
 /// Deletes the clip together with its sidecar and thumbnail.
 pub fn remove_clip(path: &Path) -> Result<(), String> {
     for candidate in [

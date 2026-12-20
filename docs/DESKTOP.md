@@ -89,6 +89,24 @@ Program szuka `medal.exe` obok siebie (a potem w `PATH`), nigdy „w katalogu bi
 Skróty nie przechwytują pisania: nie ma pól tekstowych, a wszystkie kombinacje
 wymagają `Ctrl` lub klawisza funkcyjnego.
 
+## Edytor klipu
+
+Strona **Klip** ma pod podglądem oś czasu z dwoma uchwytami:
+
+* przeciągnięcie uchwytu myszą ustawia początek i koniec wycinka
+  (zakres widać na żywo w nagłówku karty),
+* **Odetnij** zapisuje wycinek bez ponownego kodowania (`-c copy`),
+* **GIF** eksportuje wycinek do GIF-a (`palettegen` + `paletteuse`, 15 kl./s,
+  480 px) obok oryginału,
+* **Okładka** ustawia miniaturę klipu z klatki wskazanej początkiem wycinka.
+
+To samo z wiersza poleceń:
+
+```bash
+medal gif 1 --from 12 --to 28 --fps 15 --width 480
+medal poster 1 --at 12.4
+```
+
 ## Pierwsze uruchomienie
 
 Bez `settings.toml` (świeża instalacja) aplikacja pokazuje **kreator w 3 krokach**:

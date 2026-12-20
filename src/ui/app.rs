@@ -188,6 +188,14 @@ pub enum Action {
     SetTrim(f64),
     /// Odetnij wybrany zakres i zapisz nowy klip.
     TrimClip(usize),
+    /// Uchwyt początku wycinka na timeline (przeciąganie).
+    TrimHandleStart,
+    /// Uchwyt końca wycinka na timeline (przeciąganie).
+    TrimHandleEnd,
+    /// Eksport wycinka do GIF-a.
+    GifClip(usize),
+    /// Ustaw klatkę okładki z początku wycinka.
+    PosterClip(usize),
     /// Usuń klip (z potwierdzeniem).
     DeleteClip(usize),
     /// Nic nie rób (tło modala blokuje kliknięcia w treść pod nim).
@@ -234,6 +242,13 @@ pub enum Field {
     UploadKey,
     /// Nazwa bucketa.
     UploadBucket,
+}
+
+/// Uchwyt timeline, który użytkownik przeciąga.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum TrimHandle {
+    Start,
+    End,
 }
 
 /// Aktywna edycja: które pole, tekst i pozycja kursora (w znakach).
@@ -354,6 +369,10 @@ pub struct App {
     pub search: String,
     /// Aktywnie edytowane pole tekstowe (jeśli jakieś).
     pub editing: Option<Editing>,
+    /// Który uchwyt timeline jest właśnie przeciągany.
+    pub dragging_trim: Option<TrimHandle>,
+    /// Prostokąt osi czasu z ostatniej klatki — z niego liczymy czas z pozycji myszy.
+    pub trim_range: Rect,
     /// Kreator pierwszego uruchomienia: krok (0..2) i wybory użytkownika.
     pub onboarding_step: u8,
     pub onboard_hotkey: String,
@@ -454,6 +473,8 @@ impl App {
             trim_to: 15.0,
             search: String::new(),
             editing: None,
+            dragging_trim: None,
+            trim_range: Rect::default(),
             onboarding_step: 0,
             onboard_hotkey: String::from("F8"),
             onboard_buffer: 30.0,
@@ -944,6 +965,40 @@ impl App {
                             ToastKind::Info,
                         );
                     }
+                }
+            }
+            Action::TrimHandleStart => {
+                self.dragging_trim = Some(TrimHandle::Start);
+                self.update_trim_from_cursor(TrimHandle::Start);
+            }
+            Action::TrimHandleEnd => {
+                self.dragging_trim = Some(TrimHandle::End);
+                self.update_trim_from_cursor(TrimHandle::End);
+            }
+            Action::GifClip(index) => {
+                if let Some(clip) = self.snapshot.clips.get(index) {
+                    let path = clip.path.clone();
+                    let (from, to) = (self.trim_from, self.trim_to);
+                    if to <= from + 0.2 {
+                        self.set_toast("Zakres przycinania jest pusty.", ToastKind::Error);
+                    } else {
+                        task::export_gif(&self.bus, path, from, to);
+                        self.set_toast(
+                            format!("Robię GIF z zakresu {from:.1} s – {to:.1} s…"),
+                            ToastKind::Info,
+                        );
+                    }
+                }
+            }
+            Action::PosterClip(index) => {
+                if let Some(clip) = self.snapshot.clips.get(index) {
+                    let path = clip.path.clone();
+                    let at = self.trim_from;
+                    task::set_poster(&self.bus, path, at);
+                    self.set_toast(
+                        format!("Ustawiam okładkę z klatki {at:.1} s…"),
+                        ToastKind::Info,
+                    );
                 }
             }
             Action::DeleteClip(index) => {
@@ -1846,6 +1901,9 @@ impl App {
             y: win32::signed_high_word(lparam),
         };
         self.mouse = point;
+        if let Some(handle) = self.dragging_trim {
+            self.update_trim_from_cursor(handle);
+        }
         let previous = self.hovered.clone();
         self.hovered = self.action_at(point);
         if self.hovered.is_some() {
@@ -1899,12 +1957,39 @@ impl App {
         };
         let released = self.action_at(point);
         let pressed = self.pressed.take();
+        self.dragging_trim = None;
         unsafe {
             win32::ReleaseCapture();
         }
         if let (Some(pressed), Some(released)) = (pressed, released) {
             if pressed == released {
                 self.dispatch(pressed);
+            }
+        }
+        self.invalidate();
+    }
+
+    /// Przelicza pozycję kursora na czas w klipie i przesuwa przeciągany uchwyt.
+    fn update_trim_from_cursor(&mut self, handle: TrimHandle) {
+        let range = self.trim_range;
+        if range.width() <= 0 {
+            return;
+        }
+        let duration = self
+            .selected_clip
+            .and_then(|index| self.snapshot.clips.get(index))
+            .map(|clip| clip.seconds)
+            .unwrap_or(0.0)
+            .max(0.1);
+        let x = self.mouse.x.clamp(range.left, range.right);
+        let ratio = (x - range.left) as f64 / range.width() as f64;
+        let time = (ratio * duration).clamp(0.0, duration);
+        match handle {
+            TrimHandle::Start => {
+                self.trim_from = time.min(self.trim_to - 0.2).max(0.0);
+            }
+            TrimHandle::End => {
+                self.trim_to = time.max(self.trim_from + 0.2).min(duration);
             }
         }
         self.invalidate();

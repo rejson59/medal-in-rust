@@ -28,6 +28,10 @@ pub struct Args {
     /// Róg ekranu dla nakładki (`--corner`).
     pub corner: Option<String>,
     pub to: Option<f64>,
+    /// Moment klatki okładki (`--at`).
+    pub at: Option<f64>,
+    /// Szerokość eksportowanego GIF-a (`--width`), domyślnie 480.
+    pub width: Option<u32>,
     pub json: bool,
     /// `--open` — otwórz wynik w przeglądarce/odtwarzaczu po wysłaniu.
     pub open: bool,
@@ -70,6 +74,8 @@ impl Args {
             from: None,
             corner: None,
             to: None,
+            at: None,
+            width: None,
             json: false,
             open: false,
             force: false,
@@ -175,6 +181,10 @@ pub fn parse(argv: &[String]) -> Result<Args, String> {
             "no-cursor" | "hide-cursor" => out.cursor = Some(false),
             "from" => out.from = value_of(inline, argv, &mut idx).and_then(|v| parse_f64(&v)),
             "to" => out.to = value_of(inline, argv, &mut idx).and_then(|v| parse_f64(&v)),
+            "at" | "klatka" => out.at = value_of(inline, argv, &mut idx).and_then(|v| parse_f64(&v)),
+            "width" | "szerokosc" => {
+                out.width = value_of(inline, argv, &mut idx).and_then(|v| parse_u32(&v))
+            }
             "codec" => out.codec = value_of(inline, argv, &mut idx),
             "mic" | "microphone" => out.mic = value_of(inline, argv, &mut idx),
             "audio" | "audio-device" => out.audio = value_of(inline, argv, &mut idx),

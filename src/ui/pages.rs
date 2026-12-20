@@ -1123,7 +1123,7 @@ impl App {
 
         // Miniatura/klatka podglądu 16:9 po lewej.
         let preview_top = area.top + bar_h + self.px(14);
-        let preview_h = ((area.bottom - preview_top - self.px(96)).max(self.px(160)) as f32 * 0.82) as i32;
+        let preview_h = ((area.bottom - preview_top - self.px(140)).max(self.px(150)) as f32 * 0.8) as i32;
         let preview_w = ((preview_h as f32) * 16.0 / 9.0) as i32;
         let preview_w = preview_w.min(area.width() - self.px(320)).max(self.px(200));
         let preview = Rect::new(area.left, preview_top, area.left + preview_w, preview_top + preview_h);
@@ -1195,42 +1195,70 @@ impl App {
             );
         }
 
-        // Przycinanie: suwaki od/do w minutach klipu.
+        // Edytor: oś czasu z uchwytami (przeciąganie) + akcje pod spodem.
         let trim_top = preview.bottom + self.px(18);
-        let trim = Rect::new(area.left, trim_top, area.right, trim_top + self.px(96));
+        let trim = Rect::new(area.left, trim_top, area.right, trim_top + self.px(124));
         self.card(p, trim);
         p.label(
             self.fonts.body_strong,
             "Przytnij klip",
-            Rect::new(trim.left + self.px(16), trim.top + self.px(12), trim.right - self.px(16), trim.top + self.px(34)),
+            Rect::new(trim.left + self.px(16), trim.top + self.px(12), trim.right - self.px(16), trim.top + self.px(32)),
             palette.text,
+        );
+        p.label_right(
+            self.fonts.small,
+            &format!("{:.1} s – {:.1} s  ·  {:.1} s", self.trim_from, self.trim_to, (self.trim_to - self.trim_from).max(0.0)),
+            Rect::new(trim.right - self.px(320), trim.top + self.px(12), trim.right - self.px(16), trim.top + self.px(32)),
+            palette.text_muted,
         );
         let range = Rect::new(
             trim.left + self.px(16),
             trim.top + self.px(44),
-            trim.right - self.px(16) - self.px(200),
-            trim.top + self.px(74),
+            trim.right - self.px(16),
+            trim.top + self.px(78),
         );
+        // Oś czasu trzymamy w `trim_range` — z niej `update_trim_from_cursor`
+        // liczy czas przy przeciąganiu uchwytów myszą.
+        self.trim_range = range;
         p.round_fill(range, self.px(4), palette.surface_alt);
         let duration = clip.seconds.max(0.1);
         let from_ratio = (self.trim_from / duration).clamp(0.0, 1.0) as f32;
         let to_ratio = (self.trim_to / duration).clamp(0.0, 1.0) as f32;
         let width_px = range.width() as f32;
-        let selected = Rect::new(
-            range.left + (width_px * from_ratio) as i32,
-            range.top,
-            range.left + (width_px * to_ratio.max(from_ratio + 0.02)) as i32,
-            range.bottom,
-        );
-        p.round_fill(selected, self.px(4), palette.accent);
-        p.label(
-            self.fonts.small,
-            &format!("{:.1} s – {:.1} s", self.trim_from, self.trim_to),
-            Rect::new(range.left, range.bottom + self.px(2), range.right, trim.bottom - self.px(4)),
-            palette.text_muted,
-        );
-        // Szybkie zakresy zamiast przeciągania: 5 / 15 / 30 s i całość.
-        let mut x = range.right + self.px(12);
+        let start_x = range.left + (width_px * from_ratio) as i32;
+        let end_x = range.left + (width_px * to_ratio.max(from_ratio + 0.02)) as i32;
+        p.round_fill(Rect::new(start_x, range.top, end_x, range.bottom), self.px(4), palette.accent);
+        // Uchwyty: pionowe słupki, które można złapać myszą i przeciągnąć.
+        let knob_w = self.px(6);
+        for (x, handle) in [
+            (start_x, Action::TrimHandleStart),
+            (end_x, Action::TrimHandleEnd),
+        ] {
+            let rect = Rect::new(
+                x - knob_w - self.px(5),
+                range.top - self.px(4),
+                x + knob_w + self.px(5),
+                range.bottom + self.px(4),
+            );
+            let hover = self.hit(rect, handle, true);
+            let color = if hover > 0.3 {
+                palette.text
+            } else {
+                palette.text_soft
+            };
+            p.round_fill(
+                Rect::new(
+                    x - knob_w / 2,
+                    range.top - self.px(4),
+                    x + (knob_w + 1) / 2,
+                    range.bottom + self.px(4),
+                ),
+                self.px(3),
+                color,
+            );
+        }
+        // Pod osią: szybkie zakresy po lewej, akcje po prawej.
+        let mut x = trim.left + self.px(16);
         let options: [(f64, &str); 4] = [
             (5.0, "5 s"),
             (15.0, "15 s"),
@@ -1239,17 +1267,17 @@ impl App {
         ];
         for (seconds, label) in options {
             let width = p.text_width(self.fonts.small, label) + self.px(24);
-            let rect = Rect::new(x, trim.top + self.px(38), x + width, trim.top + self.px(70));
-            let action = Action::SetTrim(seconds);
-            self.button(p, rect, label, action, super::widgets::ButtonKind::Ghost, true, None);
+            let rect = Rect::new(x, trim.top + self.px(88), x + width, trim.top + self.px(116));
+            self.button(p, rect, label, Action::SetTrim(seconds), super::widgets::ButtonKind::Ghost, true, None);
             x += width + self.px(6);
         }
+        let valid = self.trim_to > self.trim_from + 0.2;
         let cut_w = p.text_width(self.fonts.body, "Odetnij") + self.px(56);
         let cut = Rect::new(
             trim.right - cut_w - self.px(16),
-            trim.top + self.px(38),
+            trim.top + self.px(88),
             trim.right - self.px(16),
-            trim.top + self.px(70),
+            trim.top + self.px(116),
         );
         self.button(
             p,
@@ -1257,8 +1285,35 @@ impl App {
             "Odetnij",
             Action::TrimClip(index),
             super::widgets::ButtonKind::Primary,
-            self.trim_to > self.trim_from + 0.2,
+            valid,
             Some(Icon::Save),
+        );
+        let gif_w = p.text_width(self.fonts.body, "GIF") + self.px(48);
+        let gif = Rect::new(cut.left - gif_w - self.px(8), cut.top, cut.left - self.px(8), cut.bottom);
+        self.button(
+            p,
+            gif,
+            "GIF",
+            Action::GifClip(index),
+            super::widgets::ButtonKind::Ghost,
+            valid,
+            None,
+        );
+        let poster_w = p.text_width(self.fonts.body, "Okładka") + self.px(48);
+        let poster = Rect::new(
+            gif.left - poster_w - self.px(8),
+            cut.top,
+            gif.left - self.px(8),
+            cut.bottom,
+        );
+        self.button(
+            p,
+            poster,
+            "Okładka",
+            Action::PosterClip(index),
+            super::widgets::ButtonKind::Ghost,
+            true,
+            None,
         );
 
         // Pasek dolny: ścieżka + stan.
