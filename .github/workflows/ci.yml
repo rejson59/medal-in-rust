@@ -106,7 +106,10 @@ jobs:
             if ($info.OriginalFilename -and $info.OriginalFilename -ne 'medal-desktop.exe') {
               throw "zla nazwa w zasobie wersji: $($info.OriginalFilename)"
             }
-            if ($info.FileVersion -notmatch '1\.5\.') { throw "brak wersji w zasobie: [$($info.FileVersion)]" }
+            # Wersja brana z Cargo.toml — bez zaszytych numerów w CI.
+            $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+            $expected = [regex]::Escape($version)
+            if ($info.FileVersion -notmatch $expected) { throw "brak wersji $version w zasobie: [$($info.FileVersion)]" }
             $size = (Get-Item $exe).Length
             Write-Host "rozmiar: $size B"
             if ($size -lt 100000) { throw "podejrzanie mala binarka: $size B" }

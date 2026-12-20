@@ -311,7 +311,6 @@ mod winhttp {
         host: String,
         port: u16,
         secure: bool,
-        path: String,
     }
 
     fn parse(url: &str) -> Result<Url, String> {
@@ -341,12 +340,11 @@ mod winhttp {
         if host.is_empty() {
             return Err(String::from("brak nazwy serwera w adresie"));
         }
-        Ok(Url {
-            host,
-            port,
-            secure,
-            path: path.to_string(),
-        })
+        // Ścieżka jest brana z `object_path`, ale walidujemy składnię adresu.
+        if path.trim().is_empty() {
+            return Err(String::from("adres bez ścieżki"));
+        }
+        Ok(Url { host, port, secure })
     }
 
     unsafe fn status_code(request: Hinternet) -> u32 {
