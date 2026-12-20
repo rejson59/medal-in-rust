@@ -21,8 +21,12 @@ Wersjonowanie: `MAJOR.MINOR.PATCH` — każda wersja to gotowe binarki w
 - Zamiast uruchamiać proces, który padnie w pierwszej sekundzie, start jest
   **weryfikowany przez FFmpeg + PING**; nieudany start daje trwały komunikat
   z powodem z końca `medal-engine.log`.
-- Próg „wolnej klatki” w logu podniesiony do 32 ms — pierwsza klatka po
+- Progi „wolnej klatki” w logu podniesiony do 32 ms — pierwsza klatka po
   starcie (fonty, GDI+) nie zaśmieca już logu.
+- **O żywotności bufora decyduje `PING`, nie statystyki**: błąd parsowania
+  `STATUSJSON` pokazywał „Bufor nie działa” mimo działającego procesu
+  (i zachęcał do kolejnych startów). Teraz to tylko brak statystyk, a stan
+  „działa” jest prawdziwy.
 
 ## [1.8.0] — 2026-12-19
 

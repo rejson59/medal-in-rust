@@ -255,23 +255,34 @@ pub fn collect_snapshot() -> Snapshot {
             snapshot.control_port = cfg.control_port;
             snapshot.control_token = cfg.control_token.clone();
             snapshot.clips = share::list_clips(&cfg);
+            // O żywotności silnika decyduje PING, a statystyki są dodatkiem.
+            // Wcześniej błąd parsowania STATUSJSON pokazywał „Bufor nie działa”
+            // mimo działającego procesu — teraz to tylko brak statystyk.
+            let ping = crate::ipc::request(cfg.control_port, &control_line(&cfg, "PING")).is_ok();
             match crate::ipc::request(cfg.control_port, &control_line(&cfg, "STATUSJSON")) {
                 Ok(reply) => {
                     if reply.starts_with("ERR") {
-                        snapshot.status_error = Some(reply.trim_start_matches("ERR ").to_string());
+                        snapshot.running = ping;
+                        snapshot.status_error =
+                            Some(reply.trim_start_matches("ERR ").to_string());
                     } else {
                         match parse_status_json(&reply) {
                             Ok(status) => {
                                 snapshot.running = true;
                                 snapshot.status = Some(status);
                             }
-                            Err(error) => snapshot.status_error = Some(error),
+                            Err(error) => {
+                                snapshot.running = ping;
+                                snapshot.status_error = Some(error);
+                            }
                         }
                     }
                 }
                 Err(error) => {
-                    snapshot.status_error = Some(error);
-                    snapshot.running = false;
+                    snapshot.running = ping;
+                    if !ping {
+                        snapshot.status_error = Some(error);
+                    }
                 }
             }
         }
