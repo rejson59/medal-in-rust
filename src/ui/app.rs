@@ -315,6 +315,8 @@ pub struct App {
     /// Czas ostatniej klatki (ms) i licznik wolnych klatek — diagnostyka.
     pub frame_ms: f32,
     pub slow_frames: u64,
+    /// Czy ostrzeżenie o enkoderze CPU zostało już zapisane w logu.
+    pub encoder_warned: bool,
     pub last_slow_log: u64,
     /// Licznik klatek w bieżącej sekundzie — wykrywa „ciągłe przerysowywanie”.
     paint_count: u32,
@@ -421,6 +423,7 @@ impl App {
             mem_old: std::ptr::null_mut(),
             frame_ms: 0.0,
             slow_frames: 0,
+            encoder_warned: false,
             last_slow_log: 0,
             paint_count: 0,
             paint_window: 0,
@@ -1269,6 +1272,28 @@ impl App {
                 }
                 if let Some(error) = &self.snapshot.config_error {
                     self.set_toast(format!("Konfiguracja: {error}"), ToastKind::Error);
+                }
+                // Enkoder programowy potrafi zjeść cały CPU — zapisujemy to raz
+                // w logu, żeby przy zgłoszeniu „laguje” było wiadomo dlaczego.
+                if self.snapshot.running && !self.encoder_warned {
+                    let pipeline = self
+                        .snapshot
+                        .status
+                        .as_ref()
+                        .map(|status| status.encoder.to_ascii_lowercase())
+                        .unwrap_or_default();
+                    let software = ["libx264", "libx265", "libsvtav1", "libaom", "x264", "x265"]
+                        .iter()
+                        .any(|name| pipeline.contains(name));
+                    if software {
+                        self.encoder_warned = true;
+                        crate::logging::log_warn(
+                            "engine",
+                            &format!(
+                                "enkoder programowy ({pipeline}) obciąża CPU — `medal setup` wybierze sprzętowy"
+                            ),
+                        );
+                    }
                 }
             }
             Event::Provider(text) => self.provider = text,

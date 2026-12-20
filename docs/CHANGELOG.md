@@ -3,6 +3,16 @@
 Wersjonowanie: `MAJOR.MINOR.PATCH` — każda wersja to gotowe binarki w
 [Releases](https://github.com/rejson59/medal-in-rust/releases) z `SHA256SUMS.txt`.
 
+## [1.7.2] — 2026-12-19
+
+**Nowe**
+
+- **Ostrzeżenie o enkoderze programowym**: gdy bufor koduje na CPU
+  (`libx264`, `libx265`, `libsvtav1`…), na stronie Start pojawia się
+  jednoznaczna informacja z podpowiedzią `medal setup`, a w logu zapis
+  `engine: enkoder programowy … obciąża CPU`. To najczęstsza przyczyna
+  „cały komputer laguje”, gdy bufor pracuje w tle.
+
 ## [1.7.1] — 2026-12-19
 
 **Poprawki wydajności (lagi interfejsu)**

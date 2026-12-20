@@ -12,6 +12,14 @@ use super::draw::Painter;
 use super::theme::{self, Mode};
 use super::win32::{self, Point, Rect};
 
+/// Czy nazwa pipeline'u oznacza enkoder programowy (CPU)?
+fn software_encoder(pipeline: &str) -> bool {
+    let name = pipeline.to_ascii_lowercase();
+    ["libx264", "libx265", "libsvtav1", "libaom", "x264", "x265", "svt-av1"]
+        .iter()
+        .any(|software| name.contains(software))
+}
+
 impl App {
     // ------------------------------------------------------------ pasek tytułu
 
@@ -605,6 +613,29 @@ impl App {
             palette.text_muted,
             win32::DT_LEFT | win32::DT_TOP | win32::DT_WORDBREAK,
         );
+        // Enkoder programowy obciąża CPU całego komputera, nie tylko gry —
+        // mówimy o tym wprost zamiast zostawiać użytkownika z „laguje”.
+        if running {
+            let pipeline = self
+                .snapshot
+                .status
+                .as_ref()
+                .map(|status| status.encoder.clone())
+                .unwrap_or_default();
+            if software_encoder(&pipeline) {
+                p.label(
+                    self.fonts.small,
+                    "Enkoder programowy (CPU) — uruchom `medal setup`, żeby wybrać sprzętowy.",
+                    Rect::new(
+                        dot_x + self.px(16),
+                        status_card.top + self.px(66),
+                        status_card.right - self.px(300),
+                        status_card.top + self.px(88),
+                    ),
+                    palette.warning,
+                );
+            }
+        }
 
         // Akcje po prawej stronie karty.
         let button_h = self.px(34);
