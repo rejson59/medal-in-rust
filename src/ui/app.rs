@@ -192,6 +192,12 @@ pub enum Action {
     DeleteClip(usize),
     /// Nic nie rób (tło modala blokuje kliknięcia w treść pod nim).
     Noop,
+    /// Rozpocznij edycję pola tekstowego.
+    Edit(Field),
+    /// Zatwierdź (Enter) i zapisz wartość pola.
+    SubmitEdit,
+    /// Wyczyść filtr biblioteki.
+    ClearSearch,
     /// Włącz/wyłącz branie nazwy gry z okna foreground (`share.game_detect`).
     ToggleGameDetect,
     /// Dodaj profil dla gry, która ma teraz fokus.
@@ -212,6 +218,29 @@ pub enum Action {
     RefreshLogs,
     ClearLogs,
     OpenEngineLog,
+}
+
+/// Pola tekstowe aplikacji (jednoliniowe, edytowane w miejscu).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Field {
+    /// Szukanie w bibliotece (tytuł albo gra).
+    Search,
+    /// Klawisz zapisu (`hotkey` w `medal.toml`).
+    Hotkey,
+    /// Adres projektu dla wysyłki klipów.
+    UploadUrl,
+    /// Klucz API do wysyłki.
+    UploadKey,
+    /// Nazwa bucketa.
+    UploadBucket,
+}
+
+/// Aktywna edycja: które pole, tekst i pozycja kursora (w znakach).
+#[derive(Clone, Debug)]
+pub struct Editing {
+    pub field: Field,
+    pub text: String,
+    pub caret: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -304,6 +333,10 @@ pub struct App {
     /// Zakres przycinania na karcie klipu (sekundy).
     pub trim_from: f64,
     pub trim_to: f64,
+    /// Filtr biblioteki (wpisany w polu szukania).
+    pub search: String,
+    /// Aktywnie edytowane pole tekstowe (jeśli jakieś).
+    pub editing: Option<Editing>,
     /// Kreator pierwszego uruchomienia: krok (0..2) i wybory użytkownika.
     pub onboarding_step: u8,
     pub onboard_hotkey: String,
@@ -391,6 +424,8 @@ impl App {
             thumbnails: super::image::Thumbnails::new(),
             trim_from: 0.0,
             trim_to: 15.0,
+            search: String::new(),
+            editing: None,
             onboarding_step: 0,
             onboard_hotkey: String::from("F8"),
             onboard_buffer: 30.0,
@@ -861,6 +896,30 @@ impl App {
                 }
             }
             Action::Noop => {}
+            Action::Edit(field) => {
+                let current = match field {
+                    Field::Search => self.search.clone(),
+                    Field::Hotkey => self.snapshot.engine.hotkey.clone(),
+                    Field::UploadUrl => self.snapshot.engine.upload_url.clone(),
+                    Field::UploadKey => self.snapshot.engine.upload_key.clone(),
+                    Field::UploadBucket => self.snapshot.engine.upload_bucket.clone(),
+                };
+                let caret = current.chars().count();
+                self.editing = Some(Editing {
+                    field,
+                    text: current,
+                    caret,
+                });
+                self.invalidate();
+            }
+            Action::SubmitEdit => self.finish_edit(),
+            Action::ClearSearch => {
+                self.search.clear();
+                if matches!(self.editing.as_ref().map(|edit| edit.field), Some(Field::Search)) {
+                    self.editing = None;
+                }
+                self.invalidate();
+            }
             Action::ToggleGameDetect => {
                 let enabled = !self.snapshot.engine.game_detect;
                 match task::edit_engine_config(|cfg| cfg.game_detect = enabled) {
@@ -1480,6 +1539,10 @@ impl App {
                 self.on_key(wparam);
                 Some(0)
             }
+            win32::WM_CHAR => {
+                self.on_char(wparam);
+                Some(0)
+            }
             win32::WM_TIMER => {
                 self.on_timer(wparam);
                 Some(0)
@@ -1634,6 +1697,16 @@ impl App {
             y: win32::signed_high_word(lparam),
         };
         self.pressed = self.action_at(point);
+        // Klik poza polem tekstowym zatwierdza jego wartość.
+        if self.editing.is_some() {
+            let same = match (self.editing.as_ref(), self.pressed.clone()) {
+                (Some(editing), Some(Action::Edit(field))) => editing.field == field,
+                _ => false,
+            };
+            if !same {
+                self.finish_edit();
+            }
+        }
         if self.pressed.is_some() {
             unsafe {
                 win32::SetCapture(self.hwnd);
@@ -1660,6 +1733,84 @@ impl App {
         self.invalidate();
     }
 
+    /// Kończy edycję: waliduje i zapisuje wartość (Enter albo klik poza polem).
+    pub fn finish_edit(&mut self) {
+        let Some(editing) = self.editing.take() else {
+            return;
+        };
+        let text = editing.text.trim().to_string();
+        match editing.field {
+            Field::Search => {
+                self.search = text;
+            }
+            Field::Hotkey => {
+                if !crate::hotkey::is_supported(&text) {
+                    self.set_toast(
+                        "Nie znam takiego klawisza — użyj np. F8, F9, F12 albo PRINTSCREEN.",
+                        ToastKind::Error,
+                    );
+                } else {
+                    match task::edit_engine_config(|cfg| cfg.hotkey = text.clone()) {
+                        Ok(cfg) => {
+                            self.snapshot.engine = cfg;
+                            self.set_toast(format!("Klawisz zapisu: {}.", text), ToastKind::Success);
+                            task::refresh(&self.bus);
+                        }
+                        Err(error) => self.set_toast(error, ToastKind::Error),
+                    }
+                }
+            }
+            Field::UploadUrl | Field::UploadKey | Field::UploadBucket => {
+                let field = editing.field;
+                match task::edit_engine_config(|cfg| match field {
+                    Field::UploadUrl => cfg.upload_url = text.clone(),
+                    Field::UploadKey => cfg.upload_key = text.clone(),
+                    Field::UploadBucket => {
+                        cfg.upload_bucket = if text.is_empty() {
+                            String::from("klipsy")
+                        } else {
+                            text.clone()
+                        }
+                    }
+                    _ => {}
+                }) {
+                    Ok(cfg) => {
+                        self.snapshot.engine = cfg;
+                        self.set_toast("Ustawienia wysyłki zapisane.", ToastKind::Success);
+                        task::refresh(&self.bus);
+                    }
+                    Err(error) => self.set_toast(error, ToastKind::Error),
+                }
+            }
+        }
+        self.invalidate();
+    }
+
+    /// Znak z klawiatury (`WM_CHAR`) — trafia tylko do aktywnego pola.
+    fn on_char(&mut self, wparam: Wparam) {
+        let Some(mut editing) = self.editing.take() else {
+            return;
+        };
+        if let Some(ch) = char::from_u32(wparam as u32) {
+            // Bezpieczny limit: pola są krótkie, a okno nie może „zjeść” pamięci.
+            if !ch.is_control() && editing.text.chars().count() < 400 {
+                let index = editing
+                    .text
+                    .char_indices()
+                    .nth(editing.caret)
+                    .map(|(index, _)| index)
+                    .unwrap_or(editing.text.len());
+                editing.text.insert(index, ch);
+                editing.caret += 1;
+            }
+        }
+        if editing.field == Field::Search {
+            self.search = editing.text.clone();
+        }
+        self.editing = Some(editing);
+        self.invalidate();
+    }
+
     fn on_wheel(&mut self, wparam: Wparam) {
         let delta = win32::signed_high_word(wparam as Lparam) as f32 / 120.0;
         if delta == 0.0 {
@@ -1676,12 +1827,18 @@ impl App {
     fn on_key(&mut self, wparam: Wparam) {
         let key = wparam as i32;
         let control = win32::is_key_down(win32::VK_CONTROL);
-        // Skróty nie przechwytują pisania: aplikacja nie ma pól tekstowych,
-        // a wszystkie kombinacje wymagają Ctrl lub klawisza funkcyjnego.
+        // Edycja pola tekstowego ma pierwszeństwo przed skrótami.
+        if self.editing.is_some() {
+            if self.editing_key(key, control) {
+                return;
+            }
+        }
+        // Skróty wymagają Ctrl albo klawisza funkcyjnego, więc nie kolidują
+        // z pisaniem w polach tekstowych (te obsługuje `editing_key`).
         if control {
             match key {
                 win32::VK_OEM_COMMA => self.set_page(Page::Settings),
-                0x31..=0x35 => {
+                0x31..=0x36 => {
                     if let Some(page) = Page::for_index((key - 0x31) as usize) {
                         self.set_page(page);
                     }
@@ -1711,6 +1868,76 @@ impl App {
             }
             _ => {}
         }
+    }
+
+    /// Obsługa klawiszy w trakcie edycji. `true` = klawisz obsłużony.
+    fn editing_key(&mut self, key: i32, control: bool) -> bool {
+        let Some(mut editing) = self.editing.take() else {
+            return false;
+        };
+        let mut keep = true;
+        let mut submit = false;
+        let mut clear_search = false;
+        match key {
+            win32::VK_ESCAPE => {
+                // Escape w szukaniu czyści filtr, w pozostałych polach anuluje edycję.
+                if editing.field == Field::Search {
+                    editing.text.clear();
+                    editing.caret = 0;
+                    clear_search = true;
+                }
+                keep = false;
+            }
+            win32::VK_RETURN => submit = true,
+            win32::VK_BACK => {
+                if editing.caret > 0 {
+                    let index = editing
+                        .text
+                        .char_indices()
+                        .nth(editing.caret - 1)
+                        .map(|(index, _)| index)
+                        .unwrap_or(0);
+                    editing.text.remove(index);
+                    editing.caret -= 1;
+                }
+            }
+            win32::VK_DELETE => {
+                if editing.caret < editing.text.chars().count() {
+                    let index = editing
+                        .text
+                        .char_indices()
+                        .nth(editing.caret)
+                        .map(|(index, _)| index)
+                        .unwrap_or(editing.text.len());
+                    editing.text.remove(index);
+                }
+            }
+            win32::VK_LEFT => editing.caret = editing.caret.saturating_sub(1),
+            win32::VK_RIGHT => {
+                let len = editing.text.chars().count();
+                editing.caret = (editing.caret + 1).min(len);
+            }
+            win32::VK_HOME => editing.caret = 0,
+            win32::VK_END => editing.caret = editing.text.chars().count(),
+            _ if control => {}
+            _ => {
+                self.editing = Some(editing);
+                return false;
+            }
+        }
+        if clear_search {
+            self.search.clear();
+        } else if editing.field == Field::Search {
+            self.search = editing.text.clone();
+        }
+        if submit {
+            self.editing = Some(editing);
+            self.finish_edit();
+        } else if keep {
+            self.editing = Some(editing);
+        }
+        self.invalidate();
+        true
     }
 
     fn on_tray_message(&mut self, lparam: Lparam) {

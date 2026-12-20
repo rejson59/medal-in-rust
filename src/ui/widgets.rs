@@ -553,6 +553,57 @@ impl App {
     }
 
     /// Linia oddzielająca sekcje (cieńsza niż ramka karty).
+    /// Pole tekstowe: wartość, placeholder i migający kursor. Klik aktywuje
+    /// edycję (`Action::Edit(field)`), reszta dzieje się w `on_char`/`on_key`.
+    pub fn text_field(
+        &mut self,
+        p: &mut Painter,
+        rect: Rect,
+        field: super::app::Field,
+        value: &str,
+        placeholder: &str,
+        action: Action,
+    ) {
+        let palette = self.palette;
+        let active = self
+            .editing
+            .as_ref()
+            .map(|editing| editing.field == field)
+            .unwrap_or(false);
+        let hover = self.hit(rect, action, true);
+        let border = if active {
+            palette.accent
+        } else if hover > 0.4 {
+            palette.border_strong
+        } else {
+            palette.border
+        };
+        p.card(rect, self.px(8), palette.surface_alt, border);
+        let inner = Rect::new(
+            rect.left + self.px(10),
+            rect.top,
+            rect.right - self.px(10),
+            rect.bottom,
+        );
+        if value.is_empty() && !active {
+            p.label(self.fonts.body, placeholder, inner, palette.text_muted);
+            return;
+        }
+        p.label(self.fonts.body, value, inner, palette.text);
+        if active {
+            // Kursor: pionowa kreska po tekście przed pozycją kursora.
+            let caret = self
+                .editing
+                .as_ref()
+                .map(|editing| editing.caret)
+                .unwrap_or(0);
+            let prefix: String = value.chars().take(caret).collect();
+            let x = inner.left + p.text_width(self.fonts.body, &prefix);
+            let top = rect.top + self.px(8);
+            p.vline(x, top, rect.bottom - self.px(8), palette.accent);
+        }
+    }
+
     pub fn divider(&mut self, p: &mut Painter, x1: i32, x2: i32, y: i32) {
         let palette = self.palette;
         p.hline(y, x1, x2, palette.border);

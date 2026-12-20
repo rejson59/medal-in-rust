@@ -7,6 +7,7 @@
 #![allow(dead_code)]
 
 use super::app::{human_bytes, human_ms, Action, App, Icon, Page, UpdateUi};
+use crate::share;
 use super::draw::Painter;
 use super::theme::{self, Mode};
 use super::win32::{self, Point, Rect};
@@ -802,12 +803,45 @@ impl App {
             );
             x += width + self.px(10);
         }
+        // Szukanie: filtr po tytule, grze i nazwie pliku (na żywo).
+        let count_w = self.px(110);
+        let clear_w = if self.search.is_empty() { 0 } else { p.text_width(self.fonts.body, "Wyczyść") + self.px(28) };
+        let search_right = area.right - count_w - clear_w - self.px(8);
+        let search_w = self.px(240).min((search_right - x).max(self.px(120)));
+        let search_rect = Rect::new(search_right - search_w, area.top, search_right, area.top + toolbar_h);
+        let search_value = self.search.clone();
+        self.text_field(
+            p,
+            search_rect,
+            super::app::Field::Search,
+            &search_value,
+            "Szukaj klipów, gier…",
+            Action::Edit(super::app::Field::Search),
+        );
+        if clear_w > 0 {
+            let clear_rect = Rect::new(
+                area.right - count_w - clear_w,
+                area.top,
+                area.right - count_w - self.px(4),
+                area.top + toolbar_h,
+            );
+            self.button(
+                p,
+                clear_rect,
+                "Wyczyść",
+                Action::ClearSearch,
+                super::widgets::ButtonKind::Ghost,
+                true,
+                None,
+            );
+        }
         p.label_right(
             self.fonts.small,
             &format!("{} klipów", self.snapshot.clips.len()),
-            Rect::new(area.right - self.px(200), area.top, area.right, area.top + toolbar_h),
+            Rect::new(area.right - count_w, area.top, area.right, area.top + toolbar_h),
             palette.text_muted,
         );
+        let filter = self.search.trim().to_lowercase();
 
         let list_top = area.top + toolbar_h + self.px(14);
         if self.snapshot.clips.is_empty() {
@@ -841,8 +875,46 @@ impl App {
         let thumb_h = ((card_w as f32) * 9.0 / 16.0).round() as i32;
         let card_h = thumb_h + self.px(52);
 
-        let clips = self.snapshot.clips.clone();
+        // Filtr biblioteki: tytuł, gra albo nazwa pliku (bez wielkości liter).
+        let all = self.snapshot.clips.clone();
+        let (clips, origins): (Vec<share::ClipEntry>, Vec<usize>) = if filter.is_empty() {
+            let origins = (0..all.len()).collect();
+            (all.clone(), origins)
+        } else {
+            all.iter()
+                .enumerate()
+                .filter(|(_, clip)| {
+                    let stem = clip
+                        .path
+                        .file_stem()
+                        .map(|stem| stem.to_string_lossy().to_lowercase())
+                        .unwrap_or_default();
+                    clip.title.to_lowercase().contains(&filter)
+                        || clip.game.to_lowercase().contains(&filter)
+                        || stem.contains(&filter)
+                })
+                .map(|(index, clip)| (clip.clone(), index))
+                .unzip()
+        };
         let total = clips.len();
+        if total == 0 {
+            // Filtr nic nie znalazł — to nie to samo, co pusta biblioteka.
+            let empty = Rect::new(area.left, list_top, area.right, list_top + self.px(140));
+            self.card(p, empty);
+            p.label_center(
+                self.fonts.subtitle,
+                "Nic nie znaleziono",
+                Rect::new(empty.left, empty.top + self.px(38), empty.right, empty.top + self.px(66)),
+                palette.text_soft,
+            );
+            p.label_center(
+                self.fonts.small,
+                &format!("Brak klipów pasujących do „{}”. Wyczyść filtr, aby zobaczyć wszystkie {}.", self.search, all.len()),
+                Rect::new(empty.left + self.px(16), empty.top + self.px(68), empty.right - self.px(16), empty.top + self.px(96)),
+                palette.text_muted,
+            );
+            return;
+        }
         let rows = (total + columns - 1) / columns;
         let visible_rows = (((area.bottom - list_top) / (card_h + gap)).max(1)) as usize;
         let first_row = ((self.scroll / (card_h + gap) as f32) as usize).min(rows.saturating_sub(1));
@@ -860,7 +932,8 @@ impl App {
                     area.left + column as i32 * (card_w + gap) + card_w,
                     y + card_h,
                 );
-                let hover = self.hit(card, Action::OpenClipDetail(index), true);
+                let origin = origins[index];
+                let hover = self.hit(card, Action::OpenClipDetail(origin), true);
                 let border = if self.selected_clip == Some(index) {
                     palette.accent
                 } else if hover > 0.5 {
@@ -1190,6 +1263,78 @@ impl App {
         ];
         self.segmented(p, segments, &options, self.settings.theme);
         y += self.px(82);
+
+        // Silnik i chmura: pola tekstowe edytowane w miejscu (Enter = zapis).
+        let field_row_h = self.px(52);
+        let engine_card = Rect::new(area.left, y, area.right, y + field_row_h * 4 + self.px(44));
+        self.card(p, engine_card);
+        p.label(
+            self.fonts.subtitle,
+            "Silnik i chmura",
+            Rect::new(
+                engine_card.left + self.px(18),
+                engine_card.top + self.px(10),
+                engine_card.right - self.px(18),
+                engine_card.top + self.px(34),
+            ),
+            palette.text,
+        );
+        p.label(
+            self.fonts.small,
+            "Enter zatwierdza, Escape anuluje, klik poza polem zapisuje.",
+            Rect::new(
+                engine_card.left + self.px(18),
+                engine_card.top + self.px(32),
+                engine_card.right - self.px(18),
+                engine_card.top + self.px(50),
+            ),
+            palette.text_muted,
+        );
+        let engine_rows: [(super::app::Field, &str, String, &str); 4] = [
+            (
+                super::app::Field::Hotkey,
+                "Klawisz zapisu",
+                self.snapshot.engine.hotkey.clone(),
+                "F8",
+            ),
+            (
+                super::app::Field::UploadUrl,
+                "Adres wysyłki",
+                self.snapshot.engine.upload_url.clone(),
+                "https://…",
+            ),
+            (
+                super::app::Field::UploadKey,
+                "Klucz API",
+                self.snapshot.engine.upload_key.clone(),
+                "klucz z panelu",
+            ),
+            (
+                super::app::Field::UploadBucket,
+                "Bucket",
+                self.snapshot.engine.upload_bucket.clone(),
+                "klipsy",
+            ),
+        ];
+        let mut row_y = engine_card.top + self.px(46);
+        for (field, label, value, placeholder) in engine_rows {
+            let row = Rect::new(engine_card.left, row_y, engine_card.right, row_y + field_row_h);
+            p.label(
+                self.fonts.body,
+                label,
+                Rect::new(row.left + self.px(18), row.top, row.right - self.px(340), row.bottom),
+                palette.text_soft,
+            );
+            let field_rect = Rect::new(
+                row.right - self.px(330),
+                row.top + self.px(9),
+                row.right - self.px(18),
+                row.top + self.px(9) + self.px(34),
+            );
+            self.text_field(p, field_rect, field, &value, placeholder, Action::Edit(field));
+            row_y += field_row_h;
+        }
+        y = engine_card.bottom + self.px(12);
 
         // Przełączniki.
         let switches: [(&str, &str, bool, Action); 4] = [

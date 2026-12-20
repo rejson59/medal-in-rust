@@ -49,6 +49,18 @@ fn evdev_code(name: &str) -> Option<u16> {
     }
 }
 
+/// Czy nazwa klawisza ma sens na tej platformie (`F8`, `F12`, `PRINTSCREEN`, `K`).
+pub fn is_supported(name: &str) -> bool {
+    #[cfg(windows)]
+    {
+        vk_code(name).is_some()
+    }
+    #[cfg(not(windows))]
+    {
+        evdev_code(name).is_some() || name.trim().eq_ignore_ascii_case("off")
+    }
+}
+
 pub fn spawn(cfg: Arc<Config>, shared: Arc<Shared>) {
     let key = cfg.hotkey.trim().to_string();
     let lowered = key.to_ascii_lowercase();
