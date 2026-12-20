@@ -219,7 +219,6 @@ pub enum Action {
     OnbFinish(bool),
     RefreshLogs,
     ClearLogs,
-    OpenEngineLog,
 }
 
 /// Pola tekstowe aplikacji (jednoliniowe, edytowane w miejscu).
