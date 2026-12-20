@@ -1,0 +1,54 @@
+name: strona
+
+# Publikuje statyczną stronę produktu (katalog `site/`) na GitHub Pages.
+# Strona nie ma zależności ani kroku budowania — kopiujemy gotowe pliki.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'site/**'
+      - '.github/workflows/pages.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  publikacja:
+    name: publikacja strony
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Pobierz repozytorium
+        uses: actions/checkout@v4
+
+      - name: Sprawdź stronę przed publikacją
+        run: |
+          set -e
+          for file in site/index.html site/styles.css site/app.js site/icon.svg; do
+            test -s "$file" || { echo "brak pliku: $file"; exit 1; }
+          done
+          # Podstawowe sprawdzenie spójności: każdy odnośnik do CSS/JS istnieje.
+          grep -q 'href="styles.css"' site/index.html
+          grep -q 'src="app.js"' site/index.html
+          # Zero odwołań do localhost i zero wstawek TODO.
+          ! grep -RniE 'localhost|127\.0\.0\.1|TODO|FIXME' site/
+          echo "strona OK: $(wc -c < site/index.html) B HTML, $(wc -c < site/styles.css) B CSS"
+
+      - name: Przygotuj artefakt Pages
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+      - name: Opublikuj
+        id: deployment
+        uses: actions/deploy-pages@v4

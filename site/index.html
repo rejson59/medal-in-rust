@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>medal — natywne nagrywanie klipów z gier na Windows</title>
+<meta name="description" content="medal to lekki, natywny program do nagrywania klipów z gier na Windows. Bufor sprzętowy, zero spadków FPS, wbudowany edytor i wysyłka na chmurę.">
+<meta name="color-scheme" content="dark light">
+<meta property="og:title" content="medal — natywne nagrywanie klipów z gier">
+<meta property="og:description" content="Bufor sprzętowy, zero spadków FPS, edytor i wysyłka klipów. Jeden plik .exe, zero zależności.">
+<meta property="og:type" content="website">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="site-header">
+  <a class="wordmark" href="#top" aria-label="medal — początek strony">
+    <span class="mark" aria-hidden="true"></span>
+    <span>medal</span>
+  </a>
+  <nav class="site-nav" aria-label="Nawigacja">
+    <a href="#mozliwosci">Możliwości</a>
+    <a href="#instalacja">Instalacja</a>
+    <a href="#zmiany">Zmiany</a>
+    <a href="#pobierz">Pobierz</a>
+    <a class="github" href="https://github.com/rejson59/medal-in-rust" rel="noopener">GitHub</a>
+  </nav>
+</header>
+
+<main id="top">
+  <section class="hero">
+    <p class="eyebrow">Windows 10 i 11 · jeden plik .exe · bez Electrona</p>
+    <h1>Klip z gry, zanim zdążysz o nim pomyśleć.</h1>
+    <p class="lead">
+      medal trzyma ostatnie pół minuty rozgrywki w buforze i zapisuje je jednym
+      klawiszem. Koduje sprzętowo, poza wątkiem gry — bez strat FPS i bez
+      kompromisów w jakości obrazu. Napisany w Rust, waży mniej niż tapeta.
+    </p>
+    <div class="cta-row">
+      <a class="button primary" id="download" href="https://github.com/rejson59/medal-in-rust/releases/latest/download/medal-desktop-setup.exe">
+        Pobierz instalator
+      </a>
+      <a class="button ghost" href="https://github.com/rejson59/medal-in-rust/releases">Wszystkie wydania</a>
+    </div>
+    <p class="meta-line">
+      <span id="version">wersja 1.7.0</span>
+      <span aria-hidden="true">·</span>
+      <span id="size">instalator ~0,55 MB</span>
+      <span aria-hidden="true">·</span>
+      <span>SHA-256 w pliku <a href="https://github.com/rejson59/medal-in-rust/releases/latest/download/SHA256SUMS.txt" rel="noopener">SHA256SUMS.txt</a></span>
+    </p>
+
+    <div class="preview" role="img" aria-label="Podgląd okna aplikacji: biblioteka klipów z miniaturami">
+      <div class="preview-bar">
+        <span class="dot"></span><span class="dot"></span><span class="dot"></span>
+        <span class="preview-title">medal — Biblioteka</span>
+      </div>
+      <div class="preview-body">
+        <aside class="preview-side">
+          <span class="side-item active"></span>
+          <span class="side-item"></span>
+          <span class="side-item"></span>
+          <span class="side-item"></span>
+          <span class="side-item short"></span>
+        </aside>
+        <div class="preview-main">
+          <div class="preview-toolbar">
+            <span class="pill"></span>
+            <span class="pill search"></span>
+          </div>
+          <div class="preview-grid">
+            <figure class="tile"><span class="tile-badge">0:30</span></figure>
+            <figure class="tile wide"><span class="tile-badge">0:18</span></figure>
+            <figure class="tile"></figure>
+            <figure class="tile"></figure>
+            <figure class="tile wide"></figure>
+            <figure class="tile"></figure>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="mozliwosci" class="section">
+    <h2>Wszystko, czego potrzebuje klip</h2>
+    <p class="section-lead">
+      Nagrywanie, przycinanie, miniatury i publikacja w jednym miejscu. Bez
+      subskrypcji, bez chmury, do której musisz wrzucać wszystko.
+    </p>
+    <ul class="features">
+      <li>
+        <h3>Bufor w tle</h3>
+        <p>Stały ring buffer z kodowaniem sprzętowym (NVENC, AMF, QSV, VideoToolbox). Zapis zaczyna się od klatki sprzed naciśnięcia klawisza.</p>
+      </li>
+      <li>
+        <h3>Zero wpływu na grę</h3>
+        <p>Kodowanie i zapis dzieją się poza wątkiem gry, bez kopii klatek w gorącej ścieżce. Klatki trafiają do kodera bezpośrednio.</p>
+      </li>
+      <li>
+        <h3>Profile dla gier</h3>
+        <p>Dla każdej gry osobny fps, jakość i kodek. Wykrywanie okna gry przełącza ustawienia automatycznie.</p>
+      </li>
+      <li>
+        <h3>Edytor w aplikacji</h3>
+        <p>Przycinanie z dokładnością do klatki, eksport MP4 albo GIF, wybór klatki okładki — bez wychodzenia z biblioteki.</p>
+      </li>
+      <li>
+        <h3>Wysyłka i linki</h3>
+        <p>Wysyłka na własny endpoint (S3, Supabase Storage, worker) z paskiem postępu, weryfikacją i historią linków do skopiowania.</p>
+      </li>
+      <li>
+        <h3>Aktualizacje z SHA-256</h3>
+        <p>Sprawdzanie wydań po GitHub Releases API, pobieranie w tle i weryfikacja sumy kontrolnej przed uruchomieniem instalatora.</p>
+      </li>
+    </ul>
+  </section>
+
+  <section id="instalacja" class="section">
+    <h2>Instalacja</h2>
+    <ol class="steps">
+      <li>
+        <h3>Pobierz instalator</h3>
+        <p>Plik <code>medal-desktop-setup.exe</code> z najnowszego wydania. Rozmiar poniżej 1 MB — to cała aplikacja.</p>
+      </li>
+      <li>
+        <h3>Uruchom i zainstaluj</h3>
+        <p>Instalator tworzy skrót w Menu Start i opcjonalnie na pulpicie, rejestruje deinstalator i ikonę w zasobniku. Instalacja nie wymaga uprawnień administratora.</p>
+      </li>
+      <li>
+        <h3>Zapisz pierwszy klip</h3>
+        <p>Po starcie kreator ustawia klawisz zapisu i długość bufora. Uruchom grę i naciśnij <kbd>F8</kbd>.</p>
+      </li>
+    </ol>
+    <p class="note">
+      Instalator nie jest podpisany certyfikatem komercyjnym, więc SmartScreen może
+      pokazać ostrzeżenie: <em>Więcej informacji → Uruchom mimo to</em>. Sumy SHA-256
+      znajdziesz w wydaniu — warto je porównać.
+    </p>
+  </section>
+
+  <section id="zmiany" class="section">
+    <h2>Ostatnie zmiany</h2>
+    <ul class="changelog">
+      <li>
+        <h3>1.7.0 — kreator, strona Gier, szukanie</h3>
+        <p>Kreator pierwszego uruchomienia, profile gier z edycją CQ i fps, szukanie w bibliotece, pola tekstowe w ustawieniach, jedna instancja programu i konfiguracja w <code>%LOCALAPPDATA%</code>.</p>
+      </li>
+      <li>
+        <h3>1.6.0 — biblioteka jak w medalu, edytor klipu</h3>
+        <p>Siatka miniatur z czasem trwania i nazwą gry, strona klipu z dużym podglądem, przycinanie i eksport, nakładka powiadomień nad grą.</p>
+      </li>
+      <li>
+        <h3>1.5.0 — wysyłka klipów</h3>
+        <p>Wysyłka na endpoint HTTP z kluczem, postęp w interfejsie, link do schowka i historia publikacji.</p>
+      </li>
+      <li>
+        <h3>1.4.0 — profile gier</h3>
+        <p>Osobne fps, jakość i kodek dla każdej gry, wykrywanie okna gry po procesie.</p>
+      </li>
+    </ul>
+    <p class="link-row"><a href="https://github.com/rejson59/medal-in-rust/blob/main/docs/CHANGELOG.md" rel="noopener">Pełny dziennik zmian</a></p>
+  </section>
+
+  <section id="pobierz" class="download-band">
+    <div>
+      <h2>Pobierz medal</h2>
+      <p>Instalator dla Windows 10 i 11 (x86-64). Wersje dla Linuksa i macOS budują się z tego samego repozytorium.</p>
+    </div>
+    <div class="band-actions">
+      <a class="button primary" href="https://github.com/rejson59/medal-in-rust/releases/latest/download/medal-desktop-setup.exe">Instalator .exe</a>
+      <a class="button ghost" href="https://github.com/rejson59/medal-in-rust/releases/latest/download/medal-windows-x86_64.zip">Wersja przenośna .zip</a>
+    </div>
+  </section>
+</main>
+
+<footer class="site-footer">
+  <div>
+    <span class="wordmark small"><span class="mark" aria-hidden="true"></span>medal</span>
+    <p>Natywny program do klipów z gier. Napisany w Rust, bez zależności.</p>
+  </div>
+  <nav aria-label="Odnośniki w stopce">
+    <a href="https://github.com/rejson59/medal-in-rust" rel="noopener">Repozytorium</a>
+    <a href="https://github.com/rejson59/medal-in-rust/releases/latest/download/SHA256SUMS.txt" rel="noopener">Manifest aktualizacji</a>
+    <a href="https://github.com/rejson59/medal-in-rust/blob/main/docs/DESKTOP.md" rel="noopener">Dokumentacja</a>
+    <a href="https://github.com/rejson59/medal-in-rust/blob/main/docs/CHANGELOG.md" rel="noopener">Dziennik zmian</a>
+  </nav>
+</footer>
+<script src="app.js" defer></script>
+</body>
+</html>

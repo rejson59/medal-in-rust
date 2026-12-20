@@ -121,6 +121,51 @@ profili z `medal.toml`:
 * Każda zmiana jest od razu zapisywana w `medal.toml`; silnik stosuje profil
   przy przełączeniu okna na grę (restart pipeline'u na ~1 s).
 
+## Jedna instancja
+
+Przy starcie aplikacja tworzy nazwany mutex
+`Local\\medal-desktop-single-instance`. Jeśli mutex już istnieje, druga kopia
+odnajduje okno pierwszej instancji (`FindWindowW` po klasie `MedalDesktopWindow`),
+przywraca je (`ShowWindow` + `SetForegroundWindow`) i kończy się kodem 0 —
+zamiast otwierać duplikat okna i drugi bufor. Krok `jedna instancja` w CI
+sprawdza to zachowanie na prawdziwym `.exe`.
+
+## Gdzie leżą dane
+
+Wszystko w katalogu użytkownika, nigdy obok `.exe` ani w folderach chronionych:
+
+| Co | Gdzie |
+| --- | --- |
+| Ustawienia UI (motyw, okno, tray, aktualizacje, `onboarded`) | `%LOCALAPPDATA%\medal\settings.toml` |
+| Konfiguracja silnika (`medal.toml`, profile gier) | `%LOCALAPPDATA%\medal\medal.toml` |
+| Logi, klipy, pobrane aktualizacje | `%LOCALAPPDATA%\medal\{logs,clips,updates}` |
+
+Plik ustawień jest zapisywany atomowo (`settings.toml.tmp` → `rename`), a
+uszkodzony plik nie blokuje startu — parser zwraca ostrzeżenia i wartości
+domyślne. Wersje ≤ 1.6 trzymały konfigurację w `%APPDATA%\medal`; przy
+pierwszym starcie 1.7 pliki są kopiowane do nowego katalogu (stare zostają,
+nic nie jest nadpisywane).
+
+## Pola tekstowe i szukanie
+
+Pola są jednoliniowe, z kursorem i pełną obsługą klawiatury: `Backspace`,
+`Delete`, `←`/`→`, `Home`, `End`, `Enter` (zatwierdza i zapisuje), `Esc`
+(anuluje; w szukaniu czyści filtr). Klik poza polem też zatwierdza wartość.
+Pola w Ustawieniach: klawisz zapisu (walidowany — musi być znany klawisz),
+adres wysyłki, klucz API i bucket. Biblioteka filtruje na żywo po tytule,
+nazwie gry i nazwie pliku, a „Wyczyść” przywraca pełną listę.
+
+## Strona produktu
+
+`site/` to statyczna strona (HTML/CSS/JS, bez zależności) publikowana na
+GitHub Pages workflow `pages.yml` z gałęzi `main`. Pobieranie instalatora,
+numer wersji i rozmiar pliku są uzupełniane z GitHub Releases API, a bez
+sieci zostają wartości zapisane w HTML. Podgląd lokalny:
+
+```bash
+cd site && python3 -m http.server 8080
+```
+
 ## Nakładka nad grą (overlay)
 
 Po zapisie klipu (i przy starcie/stopie bufora) nad grą pojawia się karta
@@ -181,19 +226,9 @@ medal share --json          # {"url": ..., "object": ..., "bytes": ...}
 
 ## Pliki i ustawienia
 
-| Co | Gdzie |
-|---|---|
-| Ustawienia UI (motyw, okno, tray, aktualizacje) | `%APPDATA%\medal\settings.toml` |
-| Konfiguracja silnika (`medal.toml`) | `%APPDATA%\medal\medal.toml` (albo `MEDAL_CONFIG`) |
-| Log aplikacji | `%LOCALAPPDATA%\medal\logs\medal-desktop.log` |
-| Log silnika (`medal run`) | `%LOCALAPPDATA%\medal\logs\medal-engine.log` |
-| Pobrane aktualizacje | `%LOCALAPPDATA%\medal\updates\` |
-| Klipy | `output_dir` z `medal.toml` (domyślnie katalog danych medal) |
-
-* Ścieżki są liczone od katalogu `exe`, a nie od katalogu roboczego, więc skróty
-  i uruchamianie „z losowego miejsca” działają identycznie.
-* Zapis ustawień jest atomowy (plik tymczasowy + `rename`), więc przerwany zapis
-  nie psuje konfiguracji.
+* Ścieżki są liczone od `exe` i katalogu użytkownika, a nie od katalogu
+  roboczego, więc skróty i uruchamianie „z losowego miejsca” działają identycznie.
+* Klipy leżą w `output_dir` z `medal.toml` (domyślnie katalog danych medal).
 * Rozmiar i pozycja okna są zapamiętywane; po zmianie monitora/rozdzielczości
   okno wraca w widoczne miejsce (min. 64 px paska tytułu na ekranie).
 * `MEDAL_HOME` nadpisuje katalog bazowy — używają tego testy i CI.

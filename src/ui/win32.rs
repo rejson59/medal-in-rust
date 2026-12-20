@@ -649,6 +649,54 @@ pub fn last_error() -> u32 {
     unsafe { GetLastError() }
 }
 
+/// Uchwyt mutezy jądra (kernel object).
+pub type Handle = *mut std::ffi::c_void;
+
+/// Tworzy nazwany mutex. `false` w wyniku = mutex już istniał, czyli druga
+/// instancja programu działa (klasyczna blokada single-instance).
+#[cfg(windows)]
+pub fn create_single_instance_mutex(name: &str) -> Option<(Handle, bool)> {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn CreateMutexW(attributes: *mut std::ffi::c_void, owner: Bool, name: *const u16) -> Handle;
+    }
+    let wide_name = wide(name);
+    let handle = unsafe { CreateMutexW(std::ptr::null_mut(), 0, wide_name.as_ptr()) };
+    if handle.is_null() {
+        None
+    } else {
+        // 183 = ERROR_ALREADY_EXISTS
+        Some((handle, last_error() == 183))
+    }
+}
+
+/// Szuka okna po nazwie klasy (żeby przywrócić już działającą instancję).
+#[cfg(windows)]
+pub fn find_window(class: &str) -> Hwnd {
+    #[link(name = "user32")]
+    extern "system" {
+        fn FindWindowW(class: *const u16, title: *const u16) -> Hwnd;
+    }
+    let wide_class = wide(class);
+    unsafe { FindWindowW(wide_class.as_ptr(), std::ptr::null()) }
+}
+
+/// Przywraca i aktywuje okno innej instancji (klik na skrót przy działającej aplikacji).
+#[cfg(windows)]
+pub fn restore_window(hwnd: Hwnd) {
+    if hwnd.is_null() {
+        return;
+    }
+    unsafe {
+        if IsIconic(hwnd) != 0 {
+            ShowWindow(hwnd, SW_RESTORE);
+        } else {
+            ShowWindow(hwnd, SW_SHOW);
+        }
+        SetForegroundWindow(hwnd);
+    }
+}
+
 pub fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(std::iter::once(0)).collect()
 }

@@ -2094,6 +2094,33 @@ unsafe fn message_loop() -> i32 {
 /// Uruchamia aplikację okienkową i zwraca kod wyjścia procesu.
 pub fn run(options: Options) -> i32 {
     unsafe {
+        // Jedna instancja: druga podmiana po prostu przywraca okno pierwszej.
+        let mutex = win32::create_single_instance_mutex("Local\\medal-desktop-single-instance");
+        let single = match &mutex {
+            Some((_, true)) => false,
+            _ => true,
+        };
+        if !single {
+            let existing = win32::find_window(CLASS_NAME);
+            if !existing.is_null() {
+                win32::restore_window(existing);
+                crate::logging::log_info("ui", "druga instancja: przywrócono istniejące okno");
+            } else {
+                // Okno jeszcze się tworzy (albo instancja kończy pracę) — chwila
+                // i próba ponowna, żeby klik w skrót nigdy nie „nic nie robił”.
+                for _ in 0..20 {
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                    let again = win32::find_window(CLASS_NAME);
+                    if !again.is_null() {
+                        win32::restore_window(again);
+                        break;
+                    }
+                }
+            }
+            drop(mutex);
+            return 0;
+        }
+
         let instance = win32::instance();
         let class = win32::wide(CLASS_NAME);
         let window_class = win32::WndClassExW {

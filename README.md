@@ -122,7 +122,7 @@ i nie zabiera klatek grze.
   Storage (strumień WinHTTP) i wkleja publiczny adres do schowka,
 - **aktualizacje z GitHuba** (albo z własnego manifestu JSON): sprawdzenie wersji,
   changelog, pobranie instalatora z postępem, instalacja po potwierdzeniu,
-- **log do pliku** z rotacją 1 MiB, ustawienia i stan okna w `%APPDATA%\medal\settings.toml`,
+- **log do pliku** z rotacją 1 MiB, ustawienia i stan okna w `%LOCALAPPDATA%\medal\settings.toml`,
 - skróty: `Ctrl+1..5` (strony), `F8`/`Ctrl+S` (klip), `F5` (odśwież), `Esc` (ukryj).
 
 Wszystko bez nowych zależności: Win32, GDI, DWM, WinHTTP i własny generator `.res`

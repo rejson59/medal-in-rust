@@ -3,6 +3,43 @@
 Wersjonowanie: `MAJOR.MINOR.PATCH` — każda wersja to gotowe binarki w
 [Releases](https://github.com/rejson59/medal-in-rust/releases) z `SHA256SUMS.txt`.
 
+## [1.7.0] — 2026-12-19
+
+**Nowe**
+
+- **Kreator pierwszego uruchomienia**: 3 kroki (klawisz zapisu, długość bufora,
+  jakość CQ) zapisujące `medal.toml`, z opcją „Zapisz i uruchom” albo „Pomiń”
+  w każdym kroku. Stare pliki ustawień traktujemy jako skonfigurowane
+  (`[ui] onboarded`), więc kreator nie wraca po aktualizacji.
+- **Strona „Gry”**: przełącznik nazwy klipu z okna gry (`[share] game_detect`),
+  lista profili per gra (`[profiles]`, dopasowanie po nazwie procesu) z edycją
+  CQ i fps w miejscu, dodawanie gry, która ma fokus („Dodaj grę z okna”) oraz
+  usuwanie profili. Każda zmiana od razu ląduje w `medal.toml` i jest
+  podświetlona w pasku stanu.
+- **Pola tekstowe w interfejsie**: jednoliniowa edycja z kursorem (`WM_CHAR`,
+  Backspace/Delete, strzałki, Home/End), Enter zatwierdza, Escape anuluje,
+  klik poza polem zapisuje. Obsłużone: szukanie w bibliotece, klawisz zapisu,
+  adres wysyłki, klucz API i bucket.
+- **Szukanie i filtr biblioteki**: filtrowanie na żywo po tytule, nazwie gry
+  i nazwie pliku, przycisk „Wyczyść” oraz osobny stan „Nic nie znaleziono”
+  (inny niż pusta biblioteka).
+- **Blokada wielu instancji**: nazwany mutex `Local\medal-desktop-single-instance`;
+  ponowne uruchomienie przywraca okno pierwszej instancji (także zwinięte)
+  zamiast otwierać duplikat.
+- **Konfiguracja w `%LOCALAPPDATA%\medal`**: ustawienia i `medal.toml` leżą teraz
+  obok logów i klipów. Przy pierwszym starcie pliki z `%APPDATA%\medal`
+  (wersje ≤ 1.6) są kopiowane, bez nadpisywania i bez usuwania starych.
+- **Strona produktu na GitHub Pages**: `site/` (statyczny HTML/CSS/JS, bez
+  zależności) plus workflow `pages.yml` publikujący ją z `main`; pobieranie
+  instalatora, wersja i rozmiar z GitHub Releases API, sekcja zmian i instrukcja
+  instalacji.
+- **Skróty**: `Ctrl+1…6` wybiera sześć stron nawigacji (doszedł „Gry”).
+
+**Poprawki**
+
+- Kreator i pola tekstowe nie kolidują z klawiaturą gry ani ze skrótami —
+  edycja pola przechwytuje klawisze tylko wtedy, gdy pole jest aktywne.
+
 ## [1.6.0] — 2026-12-19
 
 **Nowe**
@@ -13,13 +50,6 @@ Wersjonowanie: `MAJOR.MINOR.PATCH` — każda wersja to gotowe binarki w
   oraz **karta klipu**: duży podgląd, metadane i akcje (Udostępnij, Otwórz,
   Folder, Usuń z potwierdzeniem, przycinanie 5/15/30 s / całość).
   Miniatury JPEG dekoduje GDI+ (`gdiplus.dll`) z cache po czasie modyfikacji.
-- **Kreator pierwszego uruchomienia**: 3 kroki (klawisz zapisu, długość bufora,
-  jakość CQ) zapisujące `medal.toml`, z opcją „Zapisz i uruchom” albo „Pomiń”.
-  Stare pliki ustawień nie pokazują kreatora (klucz `[ui] onboarded`).
-- **Strona „Gry”**: przełącznik nazwy klipu z okna gry (`share.game_detect`),
-  lista profili per gra (`[profiles]`, dopasowanie po nazwie procesu) z edycją
-  CQ i fps w miejscu, dodawanie gry, która ma fokus („Dodaj grę z okna”),
-  usuwanie profili. Każda zmiana od razu ląduje w `medal.toml`.
 - **Nakładka nad grą (overlay)**: po zapisie klipu i przy starcie/stopie bufora
   nad grą pojawia się karta potwierdzenia. Osobny wątek, okno warstwowe
   (`WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW`),

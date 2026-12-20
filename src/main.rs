@@ -87,6 +87,9 @@ PRZYKLADY:
 ";
 
 fn main() {
+    // Jednorazowa migracja ustawień z `%APPDATA%` (wersje ≤ 1.6) do
+    // `%LOCALAPPDATA%` — zanim ktokolwiek odczyta konfigurację.
+    paths::migrate_legacy_config();
     let argv: Vec<String> = std::env::args().skip(1).collect();
     std::process::exit(run(&argv));
 }

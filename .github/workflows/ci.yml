@@ -184,6 +184,32 @@ jobs:
             exit 1
           }
 
+      - name: Jedna instancja (drugie uruchomienie przywraca okno)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          '== krok: jedna instancja ==' | Out-File -Append build-desktop.log
+          try {
+            $first = Start-Process -FilePath 'target\release\medal-desktop.exe' -ArgumentList '--start-hidden' -PassThru
+            Start-Sleep -Seconds 3
+            if ($first.HasExited) { throw "pierwsza instancja zakonczyla sie od razu (kod $($first.ExitCode))" }
+            $watch = [System.Diagnostics.Stopwatch]::StartNew()
+            $second = Start-Process -FilePath 'target\release\medal-desktop.exe' -ArgumentList '--start-hidden' -Wait -PassThru
+            $watch.Stop()
+            Write-Host "druga instancja: kod $($second.ExitCode) po $([int]$watch.Elapsed.TotalSeconds) s"
+            "druga instancja: kod $($second.ExitCode)" | Out-File -Append build-desktop.log
+            if ($second.ExitCode -ne 0) { throw "druga instancja wyszla z kodem $($second.ExitCode)" }
+            if ($watch.Elapsed.TotalSeconds -gt 20) { throw "druga instancja nie zakonczyla sie szybko" }
+            Start-Sleep -Milliseconds 500
+            if ($first.HasExited) { throw "pierwsza instancja zamknela sie po uruchomieniu drugiej" }
+            Write-Host "pierwsza instancja nadal zyje (pid $($first.Id))"
+            Stop-Process -Id $first.Id -Force
+            Start-Sleep -Milliseconds 300
+          } catch {
+            "BLAD (jedna instancja): $_" | Tee-Object -FilePath build-desktop.log -Append
+            exit 1
+          }
+
       - name: Nakladka nad gra (warstwowe okno powiadomien)
         shell: pwsh
         run: |
