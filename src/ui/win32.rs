@@ -188,6 +188,9 @@ pub const TPM_RETURNCMD: u32 = 0x0100;
 pub const TPM_LEFTALIGN: u32 = 0x0000;
 
 pub const MB_OK: u32 = 0x0000;
+pub const MB_YESNO: u32 = 0x0004;
+pub const MB_ICONQUESTION: u32 = 0x0020;
+pub const IDYES: i32 = 6;
 pub const MB_ICONERROR: u32 = 0x0010;
 pub const MB_ICONWARNING: u32 = 0x0030;
 
@@ -551,6 +554,19 @@ extern "system" {
     pub fn Polygon(hdc: Hdc, points: *const Point, count: i32) -> Bool;
     pub fn Ellipse(hdc: Hdc, left: i32, top: i32, right: i32, bottom: i32) -> Bool;
     pub fn SetStretchBltMode(hdc: Hdc, mode: i32) -> i32;
+    pub fn StretchBlt(
+        dst: Hdc,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+        src: Hdc,
+        src_x: i32,
+        src_y: i32,
+        src_width: i32,
+        src_height: i32,
+        rop: u32,
+    ) -> Bool;
     pub fn CreateRoundRectRgn(
         left: i32,
         top: i32,

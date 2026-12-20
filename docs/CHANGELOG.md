@@ -7,6 +7,12 @@ Wersjonowanie: `MAJOR.MINOR.PATCH` — każda wersja to gotowe binarki w
 
 **Nowe**
 
+- **Interfejs w stylu klienta medal**: fioletowy akcent (`#7C5CFF`) na głębokiej
+  grafitowej bazie, **biblioteka jako siatka kart z miniaturami 16:9**
+  (nazwa gry na miniaturze, czas trwania w rogu, tytuł i data pod spodem)
+  oraz **karta klipu**: duży podgląd, metadane i akcje (Udostępnij, Otwórz,
+  Folder, Usuń z potwierdzeniem, przycinanie 5/15/30 s / całość).
+  Miniatury JPEG dekoduje GDI+ (`gdiplus.dll`) z cache po czasie modyfikacji.
 - **Nakładka nad grą (overlay)**: po zapisie klipu i przy starcie/stopie bufora
   nad grą pojawia się karta potwierdzenia. Osobny wątek, okno warstwowe
   (`WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW`),

@@ -74,7 +74,7 @@ impl App {
 
         let mut y = sidebar.top + self.px(18);
         let item_h = self.px(38);
-        let items: [Page; 5] = Page::all();
+        let items: [Page; 5] = Page::nav();
         for page in items {
             let item = Rect::new(
                 sidebar.left + self.px(12),
@@ -223,6 +223,7 @@ impl App {
         match self.page {
             Page::Home => self.draw_home(p, body),
             Page::Clips => self.draw_clips(p, body),
+            Page::Clip => self.draw_clip(p, body),
             Page::Settings => self.draw_settings(p, body),
             Page::Updates => self.draw_updates(p, body),
             Page::Logs => self.draw_logs(p, body),
@@ -492,104 +493,353 @@ impl App {
 
         let list_top = area.top + toolbar_h + self.px(14);
         if self.snapshot.clips.is_empty() {
-            let empty = Rect::new(area.left, list_top, area.right, list_top + self.px(120));
+            let empty = Rect::new(area.left, list_top, area.right, list_top + self.px(160));
             self.card(p, empty);
             p.label_center(
                 self.fonts.subtitle,
-                "Brak klipów",
-                Rect::new(empty.left, empty.top + self.px(28), empty.right, empty.top + self.px(54)),
+                "Tu pojawią się Twoje klipy",
+                Rect::new(empty.left, empty.top + self.px(46), empty.right, empty.top + self.px(74)),
                 palette.text_soft,
             );
             p.label_center(
                 self.fonts.small,
-                &format!("Klipy trafiają do {}", self.snapshot.output_dir.display()),
-                Rect::new(empty.left + self.px(16), empty.top + self.px(54), empty.right - self.px(16), empty.top + self.px(80)),
+                &format!(
+                    "Uruchom bufor i naciśnij {}, a potem wróć tutaj. Katalog: {}",
+                    self.snapshot.hotkey,
+                    self.snapshot.output_dir.display()
+                ),
+                Rect::new(empty.left + self.px(16), empty.top + self.px(76), empty.right - self.px(16), empty.top + self.px(104)),
                 palette.text_muted,
             );
             return;
         }
 
-        let row_h = self.px(58);
+        // Siatka kart: miniatura 16:9 + tytuł + meta (jak w bibliotece medala).
+        let gap = self.px(16);
+        let min_card = self.px(216);
+        let available = (area.right - area.left).max(min_card);
+        let columns = ((available + gap) / (min_card + gap)).max(1) as usize;
+        let card_w = ((available - gap * (columns as i32 - 1)) / columns as i32).max(min_card);
+        let thumb_h = ((card_w as f32) * 9.0 / 16.0).round() as i32;
+        let card_h = thumb_h + self.px(52);
+
         let clips = self.snapshot.clips.clone();
         let total = clips.len();
-        let visible = (((area.bottom - list_top) / (row_h + self.px(8))).max(1)) as usize;
-        let first = ((self.scroll / (row_h + self.px(8)) as f32) as usize).min(total.saturating_sub(1));
+        let rows = (total + columns - 1) / columns;
+        let visible_rows = (((area.bottom - list_top) / (card_h + gap)).max(1)) as usize;
+        let first_row = ((self.scroll / (card_h + gap) as f32) as usize).min(rows.saturating_sub(1));
+        let start_index = first_row * columns;
+
         let mut y = list_top;
-        for index in first..total.min(first + visible) {
-            let clip = &clips[index];
-            let row = Rect::new(area.left, y, area.right, y + row_h);
-            p.card(row, self.px(10), palette.surface, palette.border);
-            let name = clip
-                .path
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_else(|| clip.title.clone());
-            p.label(
-                self.fonts.body_strong,
-                &name,
-                Rect::new(row.left + self.px(16), row.top + self.px(10), row.right - self.px(372), row.top + self.px(34)),
-                palette.text,
+        let mut index = start_index;
+        while index < total && index < start_index + visible_rows * columns {
+            let mut column = 0;
+            while column < columns && index < total {
+                let clip = &clips[index];
+                let card = Rect::new(
+                    area.left + column as i32 * (card_w + gap),
+                    y,
+                    area.left + column as i32 * (card_w + gap) + card_w,
+                    y + card_h,
+                );
+                let hover = self.hit(card, Action::OpenClipDetail(index), true);
+                let border = if self.selected_clip == Some(index) {
+                    palette.accent
+                } else if hover > 0.5 {
+                    palette.border_strong
+                } else {
+                    palette.border
+                };
+                p.card(card, self.px(12), palette.surface, border);
+
+                // Miniatura (JPEG obok klipu, dekodowany raz i cache'owany).
+                let thumb_rect = Rect::new(
+                    card.left + self.px(6),
+                    card.top + self.px(6),
+                    card.right - self.px(6),
+                    card.top + self.px(6) + thumb_h,
+                );
+                p.round_fill(thumb_rect, self.px(8), palette.surface_alt);
+                let thumb_path = clip.path.with_extension("jpg");
+                match self.thumbnails.get(&thumb_path) {
+                    Some(image) => super::image::draw_cover(p.hdc, image, thumb_rect),
+                    None => {
+                        let center = Point {
+                            x: thumb_rect.left + thumb_rect.width() / 2,
+                            y: thumb_rect.top + thumb_rect.height() / 2,
+                        };
+                        p.dot(center, self.px(18), palette.surface);
+                        p.play_triangle(
+                            Rect::new(center.x - self.px(7), center.y - self.px(9), center.x + self.px(9), center.y + self.px(9)),
+                            palette.text_muted,
+                        );
+                    }
+                }
+
+                // Czas na miniaturze (prawy dolny róg).
+                let badge_text = human_ms((clip.seconds * 1000.0) as u64);
+                let badge_w = p.text_width(self.fonts.small, &badge_text) + self.px(14);
+                let badge = Rect::new(
+                    thumb_rect.right - badge_w - self.px(8),
+                    thumb_rect.bottom - self.px(24),
+                    thumb_rect.right - self.px(8),
+                    thumb_rect.bottom - self.px(6),
+                );
+                p.round_fill(badge, self.px(4), palette.window);
+                p.label_center(self.fonts.small, &badge_text, badge, palette.text);
+
+                // Nazwa gry (lewy górny róg) — medal pokazuje ją na miniaturze.
+                let game = if clip.game.is_empty() { "Bez gry" } else { clip.game.as_str() };
+                let game_rect = Rect::new(
+                    thumb_rect.left + self.px(8),
+                    thumb_rect.top + self.px(6),
+                    thumb_rect.right - self.px(10),
+                    thumb_rect.top + self.px(24),
+                );
+                p.label(self.fonts.small, game, game_rect, palette.text_soft);
+
+                // Tytuł i data pod miniaturą.
+                let title = clip
+                    .path
+                    .file_stem()
+                    .map(|stem| stem.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| clip.title.clone());
+                p.label(
+                    self.fonts.body_strong,
+                    &title,
+                    Rect::new(
+                        card.left + self.px(12),
+                        thumb_rect.bottom + self.px(8),
+                        card.right - self.px(12),
+                        thumb_rect.bottom + self.px(30),
+                    ),
+                    palette.text,
+                );
+                let meta = format!("{} · {}", clip.created, human_bytes(clip.bytes));
+                p.label(
+                    self.fonts.small,
+                    &meta,
+                    Rect::new(
+                        card.left + self.px(12),
+                        thumb_rect.bottom + self.px(28),
+                        card.right - self.px(12),
+                        card.bottom - self.px(6),
+                    ),
+                    palette.text_muted,
+                );
+
+                index += 1;
+                column += 1;
+            }
+            y += card_h + gap;
+        }
+    }
+
+    /// Karta jednego klipu: duża miniatura, metadane i akcje.
+    fn draw_clip(&mut self, p: &mut Painter, area: Rect) {
+        let palette = self.palette;
+        let clips = self.snapshot.clips.clone();
+        let index = match self.selected_clip {
+            Some(index) if index < clips.len() => index,
+            _ => {
+                let empty = Rect::new(area.left, area.top, area.right, area.top + self.px(140));
+                self.card(p, empty);
+                p.label_center(
+                    self.fonts.subtitle,
+                    "Nie wybrano klipu",
+                    Rect::new(empty.left, empty.top + self.px(40), empty.right, empty.top + self.px(68)),
+                    palette.text_soft,
+                );
+                let back = Rect::new(
+                    empty.left + (empty.width() - self.px(160)) / 2,
+                    empty.top + self.px(80),
+                    empty.left + (empty.width() + self.px(160)) / 2,
+                    empty.top + self.px(114),
+                );
+                self.button(
+                    p,
+                    back,
+                    "Wróć do biblioteki",
+                    Action::BackToClips,
+                    super::widgets::ButtonKind::Primary,
+                    true,
+                    None,
+                );
+                return;
+            }
+        };
+        let clip = clips[index].clone();
+
+        // Górny pasek: powrót + akcje.
+        let bar_h = self.px(34);
+        self.button(
+            p,
+            Rect::new(area.left, area.top, area.left + self.px(120), area.top + bar_h),
+            "← Biblioteka",
+            Action::BackToClips,
+            super::widgets::ButtonKind::Ghost,
+            true,
+            None,
+        );
+        let mut right = area.right;
+        for (label, action, kind, icon) in [
+            ("Udostępnij", Action::ShareClip(index), super::widgets::ButtonKind::Primary, Some(Icon::External)),
+            ("Otwórz", Action::OpenClip(index), super::widgets::ButtonKind::Ghost, Some(Icon::Play)),
+            ("Folder", Action::RevealClip(index), super::widgets::ButtonKind::Ghost, Some(Icon::Folder)),
+            ("Usuń", Action::DeleteClip(index), super::widgets::ButtonKind::Ghost, Some(Icon::Trash)),
+        ] {
+            let width = p.text_width(self.fonts.body, label) + self.px(56);
+            let rect = Rect::new(right - width, area.top, right, area.top + bar_h);
+            self.button(p, rect, label, action, kind, true, icon);
+            right -= width + self.px(8);
+        }
+
+        // Miniatura/klatka podglądu 16:9 po lewej.
+        let preview_top = area.top + bar_h + self.px(14);
+        let preview_h = ((area.bottom - preview_top - self.px(96)).max(self.px(160)) as f32 * 0.82) as i32;
+        let preview_w = ((preview_h as f32) * 16.0 / 9.0) as i32;
+        let preview_w = preview_w.min(area.width() - self.px(320)).max(self.px(200));
+        let preview = Rect::new(area.left, preview_top, area.left + preview_w, preview_top + preview_h);
+        p.round_fill(preview, self.px(12), palette.surface_alt);
+        if let Some(image) = self.thumbnails.get(&clip.path.with_extension("jpg")) {
+            super::image::draw_cover(p.hdc, image, preview);
+        } else {
+            p.play_triangle(
+                Rect::new(
+                    preview.left + preview.width() / 2 - self.px(16),
+                    preview.top + preview.height() / 2 - self.px(20),
+                    preview.left + preview.width() / 2 + self.px(20),
+                    preview.top + preview.height() / 2 + self.px(20),
+                ),
+                palette.text_muted,
             );
-            let meta = format!(
-                "{} · {:.1} s · {} · {}",
-                clip.created,
-                clip.seconds,
-                human_bytes(clip.bytes),
-                if clip.game.is_empty() { "bez gry" } else { clip.game.as_str() }
+        }
+
+        // Metadane po prawej.
+        let info = Rect::new(preview.right + self.px(24), preview.top, area.right, preview.bottom);
+        let title = clip
+            .path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| clip.title.clone());
+        p.label(
+            self.fonts.title,
+            &title,
+            Rect::new(info.left, info.top, info.right, info.top + self.px(28)),
+            palette.text,
+        );
+        let game = if clip.game.is_empty() { "Bez gry" } else { clip.game.as_str() };
+        let mut y = info.top + self.px(34);
+        for (label, value) in [
+            ("Gra", game.to_string()),
+            ("Data", clip.created.clone()),
+            ("Długość", format!("{:.1} s", clip.seconds)),
+            ("Rozmiar", human_bytes(clip.bytes)),
+            ("Plik", clip.path.display().to_string()),
+        ] {
+            p.label(
+                self.fonts.small,
+                label,
+                Rect::new(info.left, y, info.left + self.px(70), y + self.px(18)),
+                palette.text_muted,
+            );
+            p.label(
+                self.fonts.body,
+                &value,
+                Rect::new(info.left + self.px(76), y - self.px(3), info.right, y + self.px(20)),
+                palette.text_soft,
+            );
+            y += self.px(24);
+        }
+
+        // Ostatni link do udostępnienia (jeśli klip był już wysłany).
+        if let Some(link) = &self.last_link {
+            p.label(
+                self.fonts.small,
+                "Ostatni link",
+                Rect::new(info.left, y + self.px(4), info.left + self.px(70), y + self.px(22)),
+                palette.text_muted,
             );
             p.label(
                 self.fonts.small,
-                &meta,
-                Rect::new(row.left + self.px(16), row.top + self.px(32), row.right - self.px(372), row.bottom - self.px(6)),
-                palette.text_muted,
+                link,
+                Rect::new(info.left + self.px(76), y + self.px(4), info.right, y + self.px(22)),
+                palette.accent,
             );
-            let open = Rect::new(
-                row.right - self.px(300),
-                row.top + (row_h - self.px(30)) / 2,
-                row.right - self.px(212),
-                row.top + (row_h + self.px(30)) / 2,
-            );
-            self.button(
-                p,
-                open,
-                "Otwórz",
-                Action::OpenClip(index),
-                super::widgets::ButtonKind::Primary,
-                true,
-                None,
-            );
-            let share = Rect::new(
-                row.right - self.px(206),
-                open.top,
-                row.right - self.px(112),
-                open.bottom,
-            );
-            self.button(
-                p,
-                share,
-                "Link",
-                Action::ShareClip(index),
-                super::widgets::ButtonKind::Ghost,
-                true,
-                None,
-            );
-            let reveal = Rect::new(
-                row.right - self.px(106),
-                open.top,
-                row.right - self.px(16),
-                open.bottom,
-            );
-            self.button(
-                p,
-                reveal,
-                "Folder",
-                Action::RevealClip(index),
-                super::widgets::ButtonKind::Ghost,
-                true,
-                None,
-            );
-            y += row_h + self.px(8);
         }
+
+        // Przycinanie: suwaki od/do w minutach klipu.
+        let trim_top = preview.bottom + self.px(18);
+        let trim = Rect::new(area.left, trim_top, area.right, trim_top + self.px(96));
+        self.card(p, trim);
+        p.label(
+            self.fonts.body_strong,
+            "Przytnij klip",
+            Rect::new(trim.left + self.px(16), trim.top + self.px(12), trim.right - self.px(16), trim.top + self.px(34)),
+            palette.text,
+        );
+        let range = Rect::new(
+            trim.left + self.px(16),
+            trim.top + self.px(44),
+            trim.right - self.px(16) - self.px(200),
+            trim.top + self.px(74),
+        );
+        p.round_fill(range, self.px(4), palette.surface_alt);
+        let from_ratio = (self.trim_from / clip.seconds.max(0.1)).clamp(0.0, 1.0);
+        let to_ratio = (self.trim_to / clip.seconds.max(0.1)).clamp(0.0, 1.0);
+        let selected = Rect::new(
+            range.left + (range.width() as f32 * from_ratio) as i32,
+            range.top,
+            range.left + (range.width() as f32 * to_ratio.max(from_ratio + 0.02)) as i32,
+            range.bottom,
+        );
+        p.round_fill(selected, self.px(4), palette.accent);
+        p.label(
+            self.fonts.small,
+            &format!("{:.1} s – {:.1} s", self.trim_from, self.trim_to),
+            Rect::new(range.left, range.bottom + self.px(2), range.right, trim.bottom - self.px(4)),
+            palette.text_muted,
+        );
+        // Szybkie zakresy zamiast przeciągania: 5 / 15 / 30 s i całość.
+        let mut x = range.right + self.px(12);
+        let options: [(f64, &str); 4] = [
+            (5.0, "5 s"),
+            (15.0, "15 s"),
+            (30.0, "30 s"),
+            (clip.seconds, "Całość"),
+        ];
+        for (seconds, label) in options {
+            let width = p.text_width(self.fonts.small, label) + self.px(24);
+            let rect = Rect::new(x, trim.top + self.px(38), x + width, trim.top + self.px(70));
+            let action = Action::SetTrim(seconds);
+            self.button(p, rect, label, action, super::widgets::ButtonKind::Ghost, true, None);
+            x += width + self.px(6);
+        }
+        let cut_w = p.text_width(self.fonts.body, "Odetnij") + self.px(56);
+        let cut = Rect::new(
+            trim.right - cut_w - self.px(16),
+            trim.top + self.px(38),
+            trim.right - self.px(16),
+            trim.top + self.px(70),
+        );
+        self.button(
+            p,
+            cut,
+            "Odetnij",
+            Action::TrimClip(index),
+            super::widgets::ButtonKind::Primary,
+            self.trim_to > self.trim_from + 0.2,
+            Some(Icon::Save),
+        );
+
+        // Pasek dolny: ścieżka + stan.
+        let footer = Rect::new(trim.bottom + self.px(12), trim.bottom + self.px(12), area.right, area.bottom);
+        p.label(
+            self.fonts.small,
+            &format!("Katalog klipów: {}", self.snapshot.output_dir.display()),
+            Rect::new(area.left, footer.top, area.right, footer.top + self.px(20)),
+            palette.text_muted,
+        );
     }
 
     fn draw_settings(&mut self, p: &mut Painter, area: Rect) {

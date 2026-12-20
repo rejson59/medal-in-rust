@@ -8,15 +8,15 @@ okno nigdy nie blokuje się na FFmpeg, sieci ani zapisie klipu.
 ┌──────────────────────────────────────────────────────────────────────────┐
 │ ▮ medal   v1.5.0                                        ─   ▢   ✕        │  ← własny pasek tytułu
 ├──────────────┬───────────────────────────────────────────────────────────┤
-│ Start        │  Start                                                    │
-│ Klipy        │  Stan bufora powtórki i szybkie akcje                     │
-│ Ustawienia   │  ┌─────────────────────────────────────────────────────┐  │
-│ Aktualizacje │  │ ● Bufor działa     12.4 MiB · 30.0 s · 60 fps       │  │
-│ Dziennik     │  │                    [Uruchom/Zatrzymaj] [Zapisz klip] │  │
-│              │  └─────────────────────────────────────────────────────┘  │
-│ ● Bufor      │  ┌────────┐ ┌────────┐ ┌────────┐ ┌────────┐              │
-│ Motyw: …     │  │Bufor   │ │Bitrate │ │Kodowanie│ │Klipy  │              │
-│ wersja 1.5.0 │  └────────┘ └────────┘ └────────┘ └────────┘              │
+│ Start        │  Biblioteka                                               │
+│ Biblioteka   │  Wszystkie nagrania — miniatury, gry i linki              │
+│ Ustawienia   │  [Odśwież] [Folder klipów]                 12 klipów       │
+│ Aktualizacje │  ┌───────────┐ ┌───────────┐ ┌───────────┐                │
+│ Dziennik     │  │ ▷ Elden   │ │ ▷ CS2     │ │ ▷ Fortnite│  ← miniatury   │
+│              │  │   0:30    │ │   0:15    │ │   1:02    │   16:9 z GDI+  │
+│ ● Bufor      │  └───────────┘ └───────────┘ └───────────┘                │
+│ Motyw: …     │  ┌───────────┐ ┌───────────┐                              │
+│ wersja 1.6.0 │  │ ▷ Wiedźmin│ │ ▷ Bez gry │                              │
 └──────────────┴───────────────────────────────────────────────────────────┘
 ```
 
@@ -41,7 +41,8 @@ Program szuka `medal.exe` obok siebie (a potem w `PATH`), nigdy „w katalogu bi
 | Pasek tytułu | Ikona + nazwa, przeciąganie, dwuklik = maksymalizacja, Aero Snap do krawędzi, własne przyciski minimalizuj/maksymalizuj/zamknij. |
 | Sidebar | Nawigacja ikonami: Start, Klipy, Ustawienia, Aktualizacje, Dziennik. Stan bufora i przełącznik motywu na dole. |
 | Start | Stan bufora (pamięć, długość, fps, bitrate), kafelki statystyk, akcje: uruchom/zatrzymaj bufor, zapisz klip, odśwież, folder klipów, dziennik. Lista ostatnich klipów z przyciskiem „Otwórz”. |
-| Klipy | Lista plików: nazwa, data, długość, rozmiar, gra; „Otwórz”, „Link” (wyślij do chmury i skopiuj link) i „Folder”. Pusta lista ma czytelny stan pusty. |
+| Biblioteka | **Siatka kart z miniaturami 16:9** (jak w kliencie medal): nazwa gry na miniaturze, czas trwania w rogu, tytuł i data pod spodem. Klik otwiera kartę klipu. Pusta biblioteka podpowiada, co zrobić. |
+| Klip | Duża klatka podglądu, metadane (gra, data, długość, rozmiar, ścieżka) i akcje: **Udostępnij** (link), Otwórz, Folder, Usuń (z potwierdzeniem) oraz **przycinanie** — zakres 5/15/30 s / całość i „Odetnij” (nowy plik obok). |
 | Ustawienia | Motyw (systemowy/ciemny/jasny), minimalizacja i zamknięcie do zasobnika, start zminimalizowany, automatyczne aktualizacje, ścieżki do pliku ustawień, logu i katalogu danych (przyciski „Otwórz”). |
 | Aktualizacje | Wersja, źródło, „Sprawdź aktualizacje”, changelog nowej wersji, pobieranie z paskiem postępu, „Zainstaluj i zamknij”. |
 | Dziennik | Ostatnie wpisy logu (mono, kolory poziomów), przyciski: odśwież, otwórz plik, folder logów, archiwizuj. |
@@ -51,9 +52,14 @@ Program szuka `medal.exe` obok siebie (a potem w `PATH`), nigdy „w katalogu bi
 * Domyślnie **motyw systemowy** — aplikacja słucha `WM_SETTINGCHANGE` i zmienia
   paletę w locie, bez restartu i bez białego błysku (ciemna ramka DWM ustawiana
   jest przed pierwszym `ShowWindow`).
-* Paleta: neutralne grafity / chłodna biel, jeden wyciszony akcent (stalowy
-  błękit `#84A2B4` / `#4A6B7E`). Cienkie ramki 1 px, promienie 8–10 px,
-  siatka odstępów 4 px, brak gradientów i cieni.
+* Paleta jak w kliencie **medal.tv**: głęboka grafitowa baza (`#0E0E11`,
+  karty `#1A1A20`) i jeden **fioletowy akcent** (`#7C5CFF`, jasny wariant
+  `#5A3BE0`). Cienkie ramki 1 px, promienie 8–12 px, siatka 4 px, brak
+  gradientów i cieni.
+* Miniatury biblioteki to JPEG-i zapisywane przy każdym klipie; dekoduje je
+  **GDI+** (`gdiplus.dll`, bez crate'ów) i skaluje `StretchBlt` z filtrem
+  HALFTONE. Cache po ścieżce i czasie modyfikacji — przewijanie siatki nie
+  dekoduje tego samego pliku w każdej klatce.
 * Mikroanimacje: 120 ms przejścia podświetleń; respektują ustawienie Windows
   „Wyłącz efekty animacji” (`SPI_GETCLIENTAREAANIMATION`).
 

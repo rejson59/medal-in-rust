@@ -32,20 +32,35 @@ pub const TRAY_MESSAGE: u32 = win32::WM_APP + 10;
 pub enum Page {
     Home,
     Clips,
+    Clip,
     Settings,
     Updates,
     Logs,
 }
 
 impl Page {
-    pub fn all() -> [Page; 5] {
+    /// Wszystkie strony (także szczegóły klipu) — używane przez selftest.
+    pub fn all() -> [Page; 6] {
+        [
+            Page::Home,
+            Page::Clips,
+            Page::Clip,
+            Page::Settings,
+            Page::Updates,
+            Page::Logs,
+        ]
+    }
+
+    /// Pozycje w sidebarze (`Ctrl+1`..`Ctrl+5`), bez strony szczegółów.
+    pub fn nav() -> [Page; 5] {
         [Page::Home, Page::Clips, Page::Settings, Page::Updates, Page::Logs]
     }
 
     pub fn title(self) -> &'static str {
         match self {
             Page::Home => "Start",
-            Page::Clips => "Klipy",
+            Page::Clips => "Biblioteka",
+            Page::Clip => "Klip",
             Page::Settings => "Ustawienia",
             Page::Updates => "Aktualizacje",
             Page::Logs => "Dziennik",
@@ -55,7 +70,8 @@ impl Page {
     pub fn subtitle(self) -> &'static str {
         match self {
             Page::Home => "Stan bufora powtórki i szybkie akcje",
-            Page::Clips => "Zapisane klipy z ostatnich sesji",
+            Page::Clips => "Wszystkie nagrania — miniatury, gry i linki",
+            Page::Clip => "Podgląd, przycinanie i udostępnianie wybranego klipu",
             Page::Settings => "Motyw, zasobnik i pliki aplikacji",
             Page::Updates => "Wersja aplikacji i aktualizacje",
             Page::Logs => "Ostatnie wpisy diagnostyczne",
@@ -66,6 +82,7 @@ impl Page {
         match self {
             Page::Home => "home",
             Page::Clips => "clips",
+            Page::Clip => "clip",
             Page::Settings => "settings",
             Page::Updates => "updates",
             Page::Logs => "logs",
@@ -80,6 +97,7 @@ impl Page {
         match self {
             Page::Home => Icon::Home,
             Page::Clips => Icon::Clips,
+            Page::Clip => Icon::Play,
             Page::Settings => Icon::Settings,
             Page::Updates => Icon::Updates,
             Page::Logs => Icon::Logs,
@@ -88,7 +106,7 @@ impl Page {
 
     /// Skrót klawiszowy `Ctrl+1`..`Ctrl+5`.
     pub fn for_index(index: usize) -> Option<Page> {
-        Page::all().get(index).copied()
+        Page::nav().get(index).copied()
     }
 }
 
@@ -147,6 +165,16 @@ pub enum Action {
     RevealClip(usize),
     /// Wyślij klip do chmury i skopiuj link do schowka.
     ShareClip(usize),
+    /// Otwórz kartę klipu (podgląd, przycinanie, udostępnianie).
+    OpenClipDetail(usize),
+    /// Powrót z karty klipu do biblioteki.
+    BackToClips,
+    /// Ustaw zakres przycinania (`5`, `15`, `30` s albo całość).
+    SetTrim(f64),
+    /// Odetnij wybrany zakres i zapisz nowy klip.
+    TrimClip(usize),
+    /// Usuń klip (z potwierdzeniem).
+    DeleteClip(usize),
     RefreshLogs,
     ClearLogs,
     OpenEngineLog,
@@ -235,6 +263,13 @@ pub struct App {
     pub toast: Option<Toast>,
     /// Ostatni link do udostępnienia (widoczny w Ustawieniach i Klipach).
     pub last_link: Option<String>,
+    /// Indeks klipu otwartego na stronie szczegółów.
+    pub selected_clip: Option<usize>,
+    /// Miniatury JPEG (cache z dekodowaniem GDI+).
+    pub thumbnails: super::image::Thumbnails,
+    /// Zakres przycinania na karcie klipu (sekundy).
+    pub trim_from: f64,
+    pub trim_to: f64,
     pub tray: Tray,
     pub anim_enabled: bool,
     pub animating: bool,
@@ -313,6 +348,10 @@ impl App {
             update_checked: None,
             toast: None,
             last_link: None,
+            selected_clip: None,
+            thumbnails: super::image::Thumbnails::new(),
+            trim_from: 0.0,
+            trim_to: 15.0,
             tray: Tray::new(),
             anim_enabled: win32::system_allows_animations(),
             animating: false,
@@ -325,7 +364,10 @@ impl App {
         for warning in warnings {
             app.set_toast(warning, ToastKind::Error);
         }
-        app.page = Page::from_key(&app.settings.selected_page).unwrap_or(Page::Home);
+        // Strona szczegółów klipu nie wraca po restarcie (nie ma wybranego klipu).
+        app.page = Page::from_key(&app.settings.selected_page)
+            .filter(|page| *page != Page::Clip)
+            .unwrap_or(Page::Home);
         app
     }
 
@@ -707,6 +749,74 @@ impl App {
                     );
                 }
             }
+            Action::OpenClipDetail(index) => {
+                if index < self.snapshot.clips.len() {
+                    self.selected_clip = Some(index);
+                    self.page = Page::Clip;
+                    self.scroll = 0.0;
+                    self.invalidate();
+                }
+            }
+            Action::BackToClips => {
+                self.page = Page::Clips;
+                self.scroll = 0.0;
+                self.invalidate();
+            }
+            Action::SetTrim(seconds) => {
+                let duration = self
+                    .selected_clip
+                    .and_then(|index| self.snapshot.clips.get(index))
+                    .map(|clip| clip.seconds)
+                    .unwrap_or(0.0);
+                self.trim_from = 0.0;
+                self.trim_to = if duration > 0.0 {
+                    seconds.min(duration)
+                } else {
+                    seconds
+                };
+                self.invalidate();
+            }
+            Action::TrimClip(index) => {
+                if let Some(clip) = self.snapshot.clips.get(index) {
+                    let path = clip.path.clone();
+                    let (from, to) = (self.trim_from, self.trim_to);
+                    if to <= from + 0.2 {
+                        self.set_toast("Zakres przycinania jest pusty.", ToastKind::Error);
+                    } else {
+                        task::trim_clip(&self.bus, path, from, to, String::new());
+                        self.set_toast(
+                            format!("Przycinam klip: {:.1} s – {:.1} s…", from, to),
+                            ToastKind::Info,
+                        );
+                    }
+                }
+            }
+            Action::DeleteClip(index) => {
+                if let Some(clip) = self.snapshot.clips.get(index) {
+                    let path = clip.path.clone();
+                    let text = win32::wide("Usunąć ten klip razem z miniaturą i metadanymi?");
+                    let caption = win32::wide("Usuwanie klipu");
+                    let answer = unsafe {
+                        win32::MessageBoxW(
+                            self.hwnd,
+                            text.as_ptr(),
+                            caption.as_ptr(),
+                            win32::MB_YESNO | win32::MB_ICONQUESTION,
+                        )
+                    };
+                    if answer == win32::IDYES {
+                        match crate::share::remove_clip(&path) {
+                            Ok(()) => {
+                                self.selected_clip = None;
+                                self.page = Page::Clips;
+                                self.set_toast("Klip usunięty.", ToastKind::Success);
+                                task::refresh(&self.bus);
+                            }
+                            Err(error) => self.set_toast(error, ToastKind::Error),
+                        }
+                    }
+                }
+            }
             Action::RefreshLogs => {
                 task::refresh_logs(&self.bus);
                 self.set_toast("Odświeżam dziennik…", ToastKind::Info);
@@ -1029,6 +1139,7 @@ impl App {
             }
         }
         self.bus.detach();
+        self.thumbnails.destroy();
         self.fonts.destroy();
         crate::logging::log_info("ui", "koniec aplikacji");
         unsafe {
