@@ -33,6 +33,7 @@ pub enum Page {
     Home,
     Clips,
     Clip,
+    Games,
     Settings,
     Updates,
     Logs,
@@ -40,20 +41,28 @@ pub enum Page {
 
 impl Page {
     /// Wszystkie strony (także szczegóły klipu) — używane przez selftest.
-    pub fn all() -> [Page; 6] {
+    pub fn all() -> [Page; 7] {
         [
             Page::Home,
             Page::Clips,
             Page::Clip,
+            Page::Games,
             Page::Settings,
             Page::Updates,
             Page::Logs,
         ]
     }
 
-    /// Pozycje w sidebarze (`Ctrl+1`..`Ctrl+5`), bez strony szczegółów.
-    pub fn nav() -> [Page; 5] {
-        [Page::Home, Page::Clips, Page::Settings, Page::Updates, Page::Logs]
+    /// Pozycje w sidebarze (`Ctrl+1`..`Ctrl+6`), bez strony szczegółów klipu.
+    pub fn nav() -> [Page; 6] {
+        [
+            Page::Home,
+            Page::Clips,
+            Page::Games,
+            Page::Settings,
+            Page::Updates,
+            Page::Logs,
+        ]
     }
 
     pub fn title(self) -> &'static str {
@@ -61,6 +70,7 @@ impl Page {
             Page::Home => "Start",
             Page::Clips => "Biblioteka",
             Page::Clip => "Klip",
+            Page::Games => "Gry",
             Page::Settings => "Ustawienia",
             Page::Updates => "Aktualizacje",
             Page::Logs => "Dziennik",
@@ -72,6 +82,7 @@ impl Page {
             Page::Home => "Stan bufora powtórki i szybkie akcje",
             Page::Clips => "Wszystkie nagrania — miniatury, gry i linki",
             Page::Clip => "Podgląd, przycinanie i udostępnianie wybranego klipu",
+            Page::Games => "Wykrywanie gier i ustawienia dla każdej gry",
             Page::Settings => "Motyw, zasobnik i pliki aplikacji",
             Page::Updates => "Wersja aplikacji i aktualizacje",
             Page::Logs => "Ostatnie wpisy diagnostyczne",
@@ -83,6 +94,7 @@ impl Page {
             Page::Home => "home",
             Page::Clips => "clips",
             Page::Clip => "clip",
+            Page::Games => "games",
             Page::Settings => "settings",
             Page::Updates => "updates",
             Page::Logs => "logs",
@@ -98,6 +110,7 @@ impl Page {
             Page::Home => Icon::Home,
             Page::Clips => Icon::Clips,
             Page::Clip => Icon::Play,
+            Page::Games => Icon::Gamepad,
             Page::Settings => Icon::Settings,
             Page::Updates => Icon::Updates,
             Page::Logs => Icon::Logs,
@@ -114,6 +127,7 @@ impl Page {
 pub enum Icon {
     Home,
     Clips,
+    Gamepad,
     Settings,
     Updates,
     Logs,
@@ -176,6 +190,25 @@ pub enum Action {
     TrimClip(usize),
     /// Usuń klip (z potwierdzeniem).
     DeleteClip(usize),
+    /// Nic nie rób (tło modala blokuje kliknięcia w treść pod nim).
+    Noop,
+    /// Włącz/wyłącz branie nazwy gry z okna foreground (`share.game_detect`).
+    ToggleGameDetect,
+    /// Dodaj profil dla gry, która ma teraz fokus.
+    AddGameProfile,
+    /// Zmień jakość (CQ) w profilu gry o indeksie.
+    CycleProfileQuality(usize),
+    /// Zmień fps w profilu gry o indeksie.
+    CycleProfileFps(usize),
+    /// Usuń profil gry (po nazwie procesu).
+    RemoveProfile(String),
+    /// Kreator pierwszego uruchomienia.
+    OnboardingNext,
+    OnboardingSkip,
+    OnbHotkey(String),
+    OnbBuffer(f64),
+    OnbQuality(u32),
+    OnbFinish(bool),
     RefreshLogs,
     ClearLogs,
     OpenEngineLog,
@@ -271,6 +304,11 @@ pub struct App {
     /// Zakres przycinania na karcie klipu (sekundy).
     pub trim_from: f64,
     pub trim_to: f64,
+    /// Kreator pierwszego uruchomienia: krok (0..2) i wybory użytkownika.
+    pub onboarding_step: u8,
+    pub onboard_hotkey: String,
+    pub onboard_buffer: f64,
+    pub onboard_quality: u32,
     pub tray: Tray,
     pub anim_enabled: bool,
     pub animating: bool,
@@ -353,6 +391,10 @@ impl App {
             thumbnails: super::image::Thumbnails::new(),
             trim_from: 0.0,
             trim_to: 15.0,
+            onboarding_step: 0,
+            onboard_hotkey: String::from("F8"),
+            onboard_buffer: 30.0,
+            onboard_quality: 21,
             tray: Tray::new(),
             anim_enabled: win32::system_allows_animations(),
             animating: false,
@@ -818,6 +860,193 @@ impl App {
                     }
                 }
             }
+            Action::Noop => {}
+            Action::ToggleGameDetect => {
+                let enabled = !self.snapshot.engine.game_detect;
+                match task::edit_engine_config(|cfg| cfg.game_detect = enabled) {
+                    Ok(cfg) => {
+                        self.snapshot.engine = cfg;
+                        self.set_toast(
+                            if enabled {
+                                "Nazwa klipu będzie brana z okna gry."
+                            } else {
+                                "Nazwa klipu będzie z daty i godziny."
+                            },
+                            ToastKind::Success,
+                        );
+                        task::refresh(&self.bus);
+                    }
+                    Err(error) => self.set_toast(error, ToastKind::Error),
+                }
+            }
+            Action::AddGameProfile => match crate::game::foreground_process() {
+                Some(process) => {
+                    let process = process.trim().to_ascii_lowercase();
+                    let quality = self.snapshot.engine.quality;
+                    let fps = self.snapshot.engine.fps;
+                    match task::edit_engine_config(|cfg| {
+                        if cfg.profile_for(&process).is_none() {
+                            if let Ok(profile) = crate::config::GameProfile::parse(
+                                &process,
+                                &format!("fps={} quality={}", fps, quality),
+                            ) {
+                                cfg.profiles.push(profile);
+                            }
+                        }
+                    }) {
+                        Ok(cfg) => {
+                            self.snapshot.engine = cfg;
+                            self.set_toast(
+                                format!("Dodano profil dla „{}”.", process),
+                                ToastKind::Success,
+                            );
+                            task::refresh(&self.bus);
+                        }
+                        Err(error) => self.set_toast(error, ToastKind::Error),
+                    }
+                }
+                None => self.set_toast(
+                    "Nie widzę okna gry — uruchom grę i spróbuj ponownie.",
+                    ToastKind::Error,
+                ),
+            },
+            Action::CycleProfileQuality(index) => {
+                let process = self
+                    .snapshot
+                    .engine
+                    .profiles
+                    .get(index)
+                    .map(|profile| profile.process.clone());
+                if let Some(process) = process {
+                    let next = {
+                        let current = self.snapshot.engine.profiles[index]
+                            .quality
+                            .unwrap_or(self.snapshot.engine.quality);
+                        match current {
+                            0..=17 => 18,
+                            18..=20 => 21,
+                            21..=23 => 24,
+                            24..=27 => 28,
+                            _ => 16,
+                        }
+                    };
+                    match task::edit_engine_config(|cfg| {
+                        if let Some(profile) = cfg.profiles.get_mut(index) {
+                            profile.quality = Some(next);
+                        }
+                        let _ = &process;
+                    }) {
+                        Ok(cfg) => {
+                            self.snapshot.engine = cfg;
+                            self.set_toast(
+                                format!("„{}”: CQ {}.", process, next),
+                                ToastKind::Success,
+                            );
+                            task::refresh(&self.bus);
+                        }
+                        Err(error) => self.set_toast(error, ToastKind::Error),
+                    }
+                }
+            }
+            Action::CycleProfileFps(index) => {
+                let process = self
+                    .snapshot
+                    .engine
+                    .profiles
+                    .get(index)
+                    .map(|profile| profile.process.clone());
+                if let Some(process) = process {
+                    let next = {
+                        let current = self.snapshot.engine.profiles[index]
+                            .fps
+                            .unwrap_or(self.snapshot.engine.fps);
+                        match current {
+                            0..=45 => 60,
+                            46..=90 => 120,
+                            91..=130 => 144,
+                            _ => 30,
+                        }
+                    };
+                    match task::edit_engine_config(|cfg| {
+                        if let Some(profile) = cfg.profiles.get_mut(index) {
+                            profile.fps = Some(next);
+                        }
+                    }) {
+                        Ok(cfg) => {
+                            self.snapshot.engine = cfg;
+                            self.set_toast(
+                                format!("„{}”: {} fps.", process, next),
+                                ToastKind::Success,
+                            );
+                            task::refresh(&self.bus);
+                        }
+                        Err(error) => self.set_toast(error, ToastKind::Error),
+                    }
+                }
+            }
+            Action::RemoveProfile(process) => {
+                let name = process.clone();
+                match task::edit_engine_config(|cfg| {
+                    cfg.profiles
+                        .retain(|profile| !profile.process.eq_ignore_ascii_case(&name));
+                }) {
+                    Ok(cfg) => {
+                        self.snapshot.engine = cfg;
+                        self.set_toast(format!("Usunięto profil „{}”.", process), ToastKind::Success);
+                        task::refresh(&self.bus);
+                    }
+                    Err(error) => self.set_toast(error, ToastKind::Error),
+                }
+            }
+            Action::OnboardingNext => {
+                if self.onboarding_step < 2 {
+                    self.onboarding_step += 1;
+                }
+                self.invalidate();
+            }
+            Action::OnboardingSkip => {
+                self.settings.onboarded = true;
+                self.save_settings();
+                self.invalidate();
+            }
+            Action::OnbHotkey(key) => {
+                self.onboard_hotkey = key;
+                self.invalidate();
+            }
+            Action::OnbBuffer(seconds) => {
+                self.onboard_buffer = seconds;
+                self.invalidate();
+            }
+            Action::OnbQuality(quality) => {
+                self.onboard_quality = quality;
+                self.invalidate();
+            }
+            Action::OnbFinish(start_buffer) => {
+                let hotkey = self.onboard_hotkey.clone();
+                let buffer = self.onboard_buffer;
+                let quality = self.onboard_quality;
+                match task::edit_engine_config(|cfg| {
+                    cfg.hotkey = hotkey.clone();
+                    cfg.buffer_seconds = buffer;
+                    cfg.quality = quality;
+                }) {
+                    Ok(cfg) => {
+                        self.snapshot.engine = cfg;
+                        self.settings.onboarded = true;
+                        self.save_settings();
+                        self.set_toast(
+                            format!("Gotowe: {} zapisuje ostatnie {:.0} s.", hotkey, buffer),
+                            ToastKind::Success,
+                        );
+                        if start_buffer {
+                            task::start_engine(&self.bus);
+                        }
+                        task::refresh(&self.bus);
+                    }
+                    Err(error) => self.set_toast(error, ToastKind::Error),
+                }
+                self.invalidate();
+            }
             Action::RefreshLogs => {
                 task::refresh_logs(&self.bus);
                 self.set_toast("Odświeżam dziennik…", ToastKind::Info);
@@ -1163,6 +1392,9 @@ impl App {
         let content = self.content_rect(rect);
         self.draw_page(&mut painter, content);
         self.draw_status_bar(&mut painter, rect);
+        // Kreator pierwszego uruchomienia rysujemy na końcu — jest nad treścią
+        // i przechwytuje kliknięcia (hotspoty rejestrowane później wygrywają).
+        self.draw_onboarding(&mut painter, content);
         painter.destroy();
     }
 

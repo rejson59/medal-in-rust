@@ -42,6 +42,7 @@ Program szuka `medal.exe` obok siebie (a potem w `PATH`), nigdy „w katalogu bi
 | Sidebar | Nawigacja ikonami: Start, Klipy, Ustawienia, Aktualizacje, Dziennik. Stan bufora i przełącznik motywu na dole. |
 | Start | Stan bufora (pamięć, długość, fps, bitrate), kafelki statystyk, akcje: uruchom/zatrzymaj bufor, zapisz klip, odśwież, folder klipów, dziennik. Lista ostatnich klipów z przyciskiem „Otwórz”. |
 | Biblioteka | **Siatka kart z miniaturami 16:9** (jak w kliencie medal): nazwa gry na miniaturze, czas trwania w rogu, tytuł i data pod spodem. Klik otwiera kartę klipu. Pusta biblioteka podpowiada, co zrobić. |
+| Gry | Nazwa klipu z okna gry, lista profili per gra (`[profiles]`) z CQ i fps zmienianymi w miejscu, dodawanie gry z fokusu i usuwanie profili. |
 | Klip | Duża klatka podglądu, metadane (gra, data, długość, rozmiar, ścieżka) i akcje: **Udostępnij** (link), Otwórz, Folder, Usuń (z potwierdzeniem) oraz **przycinanie** — zakres 5/15/30 s / całość i „Odetnij” (nowy plik obok). |
 | Ustawienia | Motyw (systemowy/ciemny/jasny), minimalizacja i zamknięcie do zasobnika, start zminimalizowany, automatyczne aktualizacje, ścieżki do pliku ustawień, logu i katalogu danych (przyciski „Otwórz”). |
 | Aktualizacje | Wersja, źródło, „Sprawdź aktualizacje”, changelog nowej wersji, pobieranie z paskiem postępu, „Zainstaluj i zamknij”. |
@@ -87,6 +88,38 @@ Program szuka `medal.exe` obok siebie (a potem w `PATH`), nigdy „w katalogu bi
 
 Skróty nie przechwytują pisania: nie ma pól tekstowych, a wszystkie kombinacje
 wymagają `Ctrl` lub klawisza funkcyjnego.
+
+## Pierwsze uruchomienie
+
+Bez `settings.toml` (świeża instalacja) aplikacja pokazuje **kreator w 3 krokach**:
+
+1. **Jak zapisywać klipy** — klawisz (`F8`/`F9`/`F10`/`F12`) i długość bufora
+   (30/60/120 s),
+2. **Jak dobry ma być obraz** — CQ 18 / 21 / 24 z krótkim opisem,
+3. **Gotowe** — „Zapisz i uruchom” (start bufora od razu) albo „Zapisz bez startu”,
+   plus „Pomiń” w każdym kroku.
+
+Wybory trafiają do `medal.toml` (hotkey, `buffer_seconds`, `quality`), a flaga
+`[ui] onboarded = true` do `settings.toml` — kreator nie wraca. Pliki ustawień
+z wcześniejszych wersji są traktowane jako już skonfigurowane.
+
+## Gry i profile
+
+Strona **Gry** pokazuje, czy nazwa klipu bierze się z okna gry, oraz listę
+profili z `medal.toml`:
+
+```toml
+[profiles]
+"cs2.exe"  = "fps=120 quality=18"
+"eldenring.exe" = "fps=60 quality=21 codec=hevc"
+```
+
+* „Dodaj grę z okna” bierze proces, który ma teraz fokus (uruchom grę, ogniskuj,
+  kliknij) i tworzy profil z bieżącymi fps/CQ.
+* Przyciski `CQ` i `fps` przy profilu cyklicznie zmieniają wartość
+  (CQ 16→18→21→24→28, fps 30→60→120→144), „Usuń” kasuje profil.
+* Każda zmiana jest od razu zapisywana w `medal.toml`; silnik stosuje profil
+  przy przełączeniu okna na grę (restart pipeline'u na ~1 s).
 
 ## Nakładka nad grą (overlay)
 

@@ -224,9 +224,327 @@ impl App {
             Page::Home => self.draw_home(p, body),
             Page::Clips => self.draw_clips(p, body),
             Page::Clip => self.draw_clip(p, body),
+            Page::Games => self.draw_games(p, body),
             Page::Settings => self.draw_settings(p, body),
             Page::Updates => self.draw_updates(p, body),
             Page::Logs => self.draw_logs(p, body),
+        }
+    }
+
+    /// Strona „Gry”: wykrywanie gier i profile per gra.
+    fn draw_games(&mut self, p: &mut Painter, area: Rect) {
+        let palette = self.palette;
+        let detect = self.snapshot.engine.game_detect;
+        let card = Rect::new(area.left, area.top, area.right, area.top + self.px(72));
+        self.card(p, card);
+        p.label(
+            self.fonts.body_strong,
+            "Nazwa klipu z okna gry",
+            Rect::new(card.left + self.px(16), card.top + self.px(14), card.right - self.px(140), card.top + self.px(36)),
+            palette.text,
+        );
+        p.label(
+            self.fonts.small,
+            "Klip dostaje tytuł gry, w której byłeś, zamiast daty i godziny.",
+            Rect::new(card.left + self.px(16), card.top + self.px(38), card.right - self.px(140), card.top + self.px(60)),
+            palette.text_muted,
+        );
+        let toggle = Rect::new(
+            card.right - self.px(72),
+            card.top + self.px(20),
+            card.right - self.px(16),
+            card.top + self.px(52),
+        );
+        self.toggle(p, toggle, detect, Action::ToggleGameDetect);
+
+        // Nagłówek listy profili + dodawanie gry z fokusu.
+        let list_top = card.bottom + self.px(18);
+        let header = Rect::new(area.left, list_top, area.right, list_top + self.px(34));
+        p.label(
+            self.fonts.subtitle,
+            "Ustawienia dla gier",
+            Rect::new(header.left, header.top, header.right - self.px(240), header.bottom),
+            palette.text,
+        );
+        let add_w = self.px(230);
+        self.button(
+            p,
+            Rect::new(header.right - add_w, header.top, header.right, header.bottom),
+            "Dodaj grę z okna",
+            Action::AddGameProfile,
+            super::widgets::ButtonKind::Primary,
+            true,
+            Some(Icon::Gamepad),
+        );
+
+        let rows_top = header.bottom + self.px(12);
+        let profiles = self.snapshot.engine.profiles.clone();
+        if profiles.is_empty() {
+            let empty = Rect::new(area.left, rows_top, area.right, rows_top + self.px(120));
+            self.card(p, empty);
+            p.label_center(
+                self.fonts.body_strong,
+                "Brak profili — jedna konfiguracja dla wszystkich gier",
+                Rect::new(empty.left, empty.top + self.px(30), empty.right, empty.top + self.px(56)),
+                palette.text_soft,
+            );
+            p.label_center(
+                self.fonts.small,
+                "Uruchom grę i kliknij „Dodaj grę z okna”. Wtedy np. CS2 może mieć 120 fps, a RPG 60.",
+                Rect::new(empty.left + self.px(16), empty.top + self.px(58), empty.right - self.px(16), empty.top + self.px(88)),
+                palette.text_muted,
+            );
+            return;
+        }
+
+        let row_h = self.px(56);
+        let mut y = rows_top;
+        for (index, profile) in profiles.iter().enumerate() {
+            if y + row_h > area.bottom {
+                break;
+            }
+            let row = Rect::new(area.left, y, area.right, y + row_h);
+            p.card(row, self.px(10), palette.surface, palette.border);
+            p.label(
+                self.fonts.body_strong,
+                &profile.process,
+                Rect::new(row.left + self.px(16), row.top + self.px(8), row.right - self.px(420), row.top + self.px(32)),
+                palette.text,
+            );
+            p.label(
+                self.fonts.small,
+                &profile.describe(),
+                Rect::new(row.left + self.px(16), row.top + self.px(30), row.right - self.px(420), row.bottom - self.px(6)),
+                palette.text_muted,
+            );
+            let button_h = self.px(30);
+            let top = row.top + (row_h - button_h) / 2;
+            let remove = Rect::new(row.right - self.px(104), top, row.right - self.px(16), top + button_h);
+            let fps = Rect::new(remove.left - self.px(96), top, remove.left - self.px(8), top + button_h);
+            let quality = Rect::new(fps.left - self.px(112), top, fps.left - self.px(8), top + button_h);
+            self.button(
+                p,
+                quality,
+                &format!("CQ {}", profile.quality.unwrap_or(self.snapshot.engine.quality)),
+                Action::CycleProfileQuality(index),
+                super::widgets::ButtonKind::Ghost,
+                true,
+                None,
+            );
+            self.button(
+                p,
+                fps,
+                &format!("{} fps", profile.fps.unwrap_or(self.snapshot.engine.fps)),
+                Action::CycleProfileFps(index),
+                super::widgets::ButtonKind::Ghost,
+                true,
+                None,
+            );
+            self.button(
+                p,
+                remove,
+                "Usuń",
+                Action::RemoveProfile(profile.process.clone()),
+                super::widgets::ButtonKind::Ghost,
+                true,
+                Some(Icon::Trash),
+            );
+            y += row_h + self.px(8);
+        }
+    }
+
+    /// Kreator pierwszego uruchomienia — przykrywa treść, dopóki nie skończy.
+    pub fn draw_onboarding(&mut self, p: &mut Painter, content: Rect) {
+        if self.settings.onboarded || self.selftest {
+            return;
+        }
+        let palette = self.palette;
+        // Tło blokujące kliknięcia w strony pod spodem.
+        self.hit(content, Action::Noop, true);
+        let width = self.px(520).min(content.width() - self.px(24));
+        let height = self.px(360).min(content.height() - self.px(24));
+        let card = Rect::new(
+            content.left + (content.width() - width) / 2,
+            content.top + (content.height() - height) / 2,
+            content.left + (content.width() + width) / 2,
+            content.top + (content.height() + height) / 2,
+        );
+        p.card(card, self.px(14), palette.surface, palette.border_strong);
+        self.hit(card, Action::Noop, true);
+
+        let step = self.onboarding_step;
+        let titles = ["Jak zapisywać klipy?", "Jak dobry ma być obraz?", "Gotowe"];
+        p.label(
+            self.fonts.title,
+            titles[step as usize],
+            Rect::new(card.left + self.px(24), card.top + self.px(20), card.right - self.px(24), card.top + self.px(48)),
+            palette.text,
+        );
+        p.label(
+            self.fonts.small,
+            &format!("Krok {} z 3", step + 1),
+            Rect::new(card.left + self.px(24), card.top + self.px(46), card.right - self.px(24), card.top + self.px(68)),
+            palette.text_muted,
+        );
+
+        let body_top = card.top + self.px(80);
+        match step {
+            0 => {
+                p.label(
+                    self.fonts.body,
+                    "Klawisz zapisuje ostatnie sekundy z bufora — bez zatrzymywania gry.",
+                    Rect::new(card.left + self.px(24), body_top, card.right - self.px(24), body_top + self.px(24)),
+                    palette.text_soft,
+                );
+                let mut x = card.left + self.px(24);
+                for key in ["F8", "F9", "F10", "F12"] {
+                    let width = self.px(64);
+                    let rect = Rect::new(x, body_top + self.px(34), x + width, body_top + self.px(68));
+                    let chosen = self.onboard_hotkey == key;
+                    self.button(
+                        p,
+                        rect,
+                        key,
+                        Action::OnbHotkey(key.to_string()),
+                        if chosen {
+                            super::widgets::ButtonKind::Primary
+                        } else {
+                            super::widgets::ButtonKind::Ghost
+                        },
+                        true,
+                        None,
+                    );
+                    x += width + self.px(8);
+                }
+                p.label(
+                    self.fonts.body_strong,
+                    "Długość bufora",
+                    Rect::new(card.left + self.px(24), body_top + self.px(86), card.right - self.px(24), body_top + self.px(108)),
+                    palette.text,
+                );
+                let mut x = card.left + self.px(24);
+                for seconds in [30.0, 60.0, 120.0] {
+                    let width = self.px(88);
+                    let rect = Rect::new(x, body_top + self.px(114), x + width, body_top + self.px(148));
+                    let chosen = (self.onboard_buffer - seconds).abs() < 0.5;
+                    self.button(
+                        p,
+                        rect,
+                        &format!("{:.0} s", seconds),
+                        Action::OnbBuffer(seconds),
+                        if chosen {
+                            super::widgets::ButtonKind::Primary
+                        } else {
+                            super::widgets::ButtonKind::Ghost
+                        },
+                        true,
+                        None,
+                    );
+                    x += width + self.px(8);
+                }
+            }
+            1 => {
+                p.label(
+                    self.fonts.body,
+                    "CQ = jakość. Niżej znaczy ostrzej, ale większe pliki.",
+                    Rect::new(card.left + self.px(24), body_top, card.right - self.px(24), body_top + self.px(24)),
+                    palette.text_soft,
+                );
+                let mut x = card.left + self.px(24);
+                for (quality, label) in [(18u32, "18 · maksymalna"), (21, "21 · zalecana"), (24, "24 · lekka")] {
+                    let width = self.px(140);
+                    let rect = Rect::new(x, body_top + self.px(34), x + width, body_top + self.px(74));
+                    let chosen = self.onboard_quality == quality;
+                    self.button(
+                        p,
+                        rect,
+                        label,
+                        Action::OnbQuality(quality),
+                        if chosen {
+                            super::widgets::ButtonKind::Primary
+                        } else {
+                            super::widgets::ButtonKind::Ghost
+                        },
+                        true,
+                        None,
+                    );
+                    x += width + self.px(8);
+                }
+                p.label(
+                    self.fonts.small,
+                    &format!("Bufor: {:.0} s · klawisz: {} · CQ {}", self.onboard_buffer, self.onboard_hotkey, self.onboard_quality),
+                    Rect::new(card.left + self.px(24), body_top + self.px(88), card.right - self.px(24), body_top + self.px(112)),
+                    palette.text_muted,
+                );
+            }
+            _ => {
+                p.label(
+                    self.fonts.body,
+                    "Ustawienia zapisują się w medal.toml. Możesz je zmienić w każdej chwili.",
+                    Rect::new(card.left + self.px(24), body_top, card.right - self.px(24), body_top + self.px(48)),
+                    palette.text_soft,
+                );
+                p.label(
+                    self.fonts.small,
+                    &format!(
+                        "{} zapisuje ostatnie {:.0} s, CQ {}, gra w nazwie klipu: {}.",
+                        self.onboard_hotkey,
+                        self.onboard_buffer,
+                        self.onboard_quality,
+                        if self.snapshot.engine.game_detect { "tak" } else { "nie" }
+                    ),
+                    Rect::new(card.left + self.px(24), body_top + self.px(52), card.right - self.px(24), body_top + self.px(96)),
+                    palette.text_muted,
+                );
+            }
+        }
+
+        // Nawigacja kreatora.
+        let button_h = self.px(34);
+        let bottom = card.bottom - self.px(20) - button_h;
+        let skip = Rect::new(card.left + self.px(24), bottom, card.left + self.px(120), bottom + button_h);
+        self.button(
+            p,
+            skip,
+            "Pomiń",
+            Action::OnboardingSkip,
+            super::widgets::ButtonKind::Link,
+            true,
+            None,
+        );
+        let width = self.px(160);
+        let start = Rect::new(card.right - self.px(24) - width, bottom, card.right - self.px(24), bottom + button_h);
+        match step {
+            0 | 1 => self.button(
+                p,
+                start,
+                "Dalej",
+                Action::OnboardingNext,
+                super::widgets::ButtonKind::Primary,
+                true,
+                None,
+            ),
+            _ => {
+                let back = Rect::new(start.left - self.px(8) - self.px(150), bottom, start.left - self.px(8), bottom + button_h);
+                self.button(
+                    p,
+                    back,
+                    "Zapisz bez startu",
+                    Action::OnbFinish(false),
+                    super::widgets::ButtonKind::Ghost,
+                    true,
+                    None,
+                );
+                self.button(
+                    p,
+                    start,
+                    "Zapisz i uruchom",
+                    Action::OnbFinish(true),
+                    super::widgets::ButtonKind::Primary,
+                    true,
+                    Some(Icon::Play),
+                );
+            }
         }
     }
 

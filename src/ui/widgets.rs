@@ -453,6 +453,15 @@ impl App {
                 p.stroke(r, color, thin);
                 self.icon(p, r, Icon::Play, color);
             }
+            Icon::Gamepad => {
+                // Pad: korpus + dwa przyciski po prawej.
+                let body = Rect::new(x + w / 8, y + h / 4, x + w - w / 8, y + h - h / 4);
+                p.round_fill(body, h / 5, color);
+                let cut = theme::mix(color, self.palette.window, 0.62);
+                p.dot(Point { x: x + w * 5 / 12, y: y + h / 2 }, thin.max(1) + 1, cut);
+                p.dot(Point { x: x + w * 3 / 4, y: y + h * 2 / 5 }, thin.max(1) + 1, cut);
+                p.dot(Point { x: x + w * 3 / 4, y: y + h * 3 / 5 }, thin.max(1) + 1, cut);
+            }
             Icon::Settings => {
                 for (index, offset) in [0.32f32, 0.5, 0.68].iter().enumerate() {
                     let line_y = y + (h as f32 * offset) as i32;

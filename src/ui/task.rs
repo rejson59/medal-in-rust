@@ -37,6 +37,8 @@ pub struct StatusInfo {
 #[derive(Clone, Debug)]
 pub struct Snapshot {
     pub config_path: PathBuf,
+    /// Bieżąca konfiguracja silnika (`medal.toml`) — profile gier, hotkey, jakość.
+    pub engine: Config,
     pub config_error: Option<String>,
     pub running: bool,
     pub status: Option<StatusInfo>,
@@ -57,6 +59,7 @@ impl Default for Snapshot {
     fn default() -> Self {
         Snapshot {
             config_path: paths::engine_config_file(),
+            engine: Config::default(),
             config_error: None,
             running: false,
             status: None,
@@ -171,6 +174,26 @@ pub fn load_config() -> (PathBuf, Result<Config, String>) {
     (path, result)
 }
 
+/// Zmienia `medal.toml` (profil gry, hotkey, jakość) i zapisuje go od razu.
+///
+/// Plik jest mały, więc robimy to w wątku UI — użytkownik klika i widzi efekt
+/// natychmiast. Błąd wraca jako tekst, bez paniki.
+pub fn edit_engine_config<F>(edit: F) -> Result<Config, String>
+where
+    F: FnOnce(&mut Config),
+{
+    let (path, loaded) = load_config();
+    let mut cfg = loaded?;
+    edit(&mut cfg);
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("nie moge utworzyc {}: {e}", dir.display()))?;
+    }
+    std::fs::write(&path, cfg.to_toml())
+        .map_err(|e| format!("nie moge zapisac {}: {e}", path.display()))?;
+    crate::logging::log_info("engine", &format!("konfiguracja zapisana: {}", path.display()));
+    Ok(cfg)
+}
+
 fn control_line(cfg: &Config, command: &str) -> String {
     let token = if cfg.control_token.is_empty() {
         "-".to_string()
@@ -218,6 +241,7 @@ pub fn collect_snapshot() -> Snapshot {
     };
     match loaded {
         Ok(cfg) => {
+            snapshot.engine = cfg.clone();
             snapshot.buffer_seconds = cfg.buffer_seconds;
             snapshot.output_dir = cfg.output_dir.clone();
             snapshot.encoder = cfg.encoder.clone();

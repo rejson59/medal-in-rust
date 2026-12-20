@@ -98,6 +98,8 @@ pub struct Settings {
     pub last_check_unix: u64,
     pub cls_name: String,
     pub selected_page: String,
+    /// Czy kreator pierwszego uruchomienia został ukończony (albo pominięty).
+    pub onboarded: bool,
 }
 
 impl Default for Settings {
@@ -113,6 +115,7 @@ impl Default for Settings {
             last_check_unix: 0,
             cls_name: String::new(),
             selected_page: "home".to_string(),
+            onboarded: false,
         }
     }
 }
@@ -141,6 +144,9 @@ impl Settings {
             }
         };
         let mut section = String::new();
+        // Stare pliki nie mają klucza `onboarded` — taki użytkownik ma już
+        // wszystko ustawione, więc kreator nie powinien się pokazać.
+        let mut seen_onboarded = false;
         for (index, raw) in text.lines().enumerate() {
             let line = raw.trim();
             if line.is_empty() || line.starts_with('#') {
@@ -177,6 +183,10 @@ impl Settings {
                 ("ui", "close_to_tray") => parse_bool(value).map(|v| settings.close_to_tray = v),
                 ("ui", "start_minimized") => parse_bool(value).map(|v| settings.start_minimized = v),
                 ("ui", "page") => parse_string(value).map(|v| settings.selected_page = v),
+                ("ui", "onboarded") => {
+                    seen_onboarded = true;
+                    parse_bool(value).map(|v| settings.onboarded = v)
+                }
                 ("updates", "auto_check") => parse_bool(value).map(|v| settings.auto_check_updates = v),
                 ("updates", "source") => parse_string(value).map(|v| settings.update_source = v),
                 ("updates", "last_check_unix") => {
@@ -200,6 +210,9 @@ impl Settings {
                 ));
             }
         }
+        if !seen_onboarded {
+            settings.onboarded = true;
+        }
         (settings, warnings)
     }
 
@@ -222,7 +235,8 @@ impl Settings {
         text.push_str(&format!("minimize_to_tray = {}\n", self.minimize_to_tray));
         text.push_str(&format!("close_to_tray = {}\n", self.close_to_tray));
         text.push_str(&format!("start_minimized = {}\n", self.start_minimized));
-        text.push_str(&format!("page = \"{}\"\n\n", escape(&self.selected_page)));
+        text.push_str(&format!("page = \"{}\"\n", escape(&self.selected_page)));
+        text.push_str(&format!("onboarded = {}\n\n", self.onboarded));
         text.push_str("[updates]\n");
         text.push_str(&format!("auto_check = {}\n", self.auto_check_updates));
         text.push_str(&format!("source = \"{}\"\n", escape(&self.update_source)));

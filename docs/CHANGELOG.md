@@ -13,6 +13,13 @@ Wersjonowanie: `MAJOR.MINOR.PATCH` — każda wersja to gotowe binarki w
   oraz **karta klipu**: duży podgląd, metadane i akcje (Udostępnij, Otwórz,
   Folder, Usuń z potwierdzeniem, przycinanie 5/15/30 s / całość).
   Miniatury JPEG dekoduje GDI+ (`gdiplus.dll`) z cache po czasie modyfikacji.
+- **Kreator pierwszego uruchomienia**: 3 kroki (klawisz zapisu, długość bufora,
+  jakość CQ) zapisujące `medal.toml`, z opcją „Zapisz i uruchom” albo „Pomiń”.
+  Stare pliki ustawień nie pokazują kreatora (klucz `[ui] onboarded`).
+- **Strona „Gry”**: przełącznik nazwy klipu z okna gry (`share.game_detect`),
+  lista profili per gra (`[profiles]`, dopasowanie po nazwie procesu) z edycją
+  CQ i fps w miejscu, dodawanie gry, która ma fokus („Dodaj grę z okna”),
+  usuwanie profili. Każda zmiana od razu ląduje w `medal.toml`.
 - **Nakładka nad grą (overlay)**: po zapisie klipu i przy starcie/stopie bufora
   nad grą pojawia się karta potwierdzenia. Osobny wątek, okno warstwowe
   (`WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW`),
