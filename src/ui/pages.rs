@@ -691,9 +691,10 @@ impl App {
         let actions_top = stats_top + tile_h + self.px(16);
         let action_h = self.px(34);
         let mut x = area.left;
-        let entries: [(&str, Action, Icon); 3] = [
+        let entries: [(&str, Action, Icon); 4] = [
             ("Odśwież", Action::Refresh, Icon::Refresh),
             ("Folder klipów", Action::OpenClipsFolder, Icon::Folder),
+            ("Log silnika", Action::OpenEngineLog, Icon::External),
             ("Dziennik", Action::Nav(Page::Logs), Icon::Logs),
         ];
         for (label, action, icon) in entries {
@@ -877,9 +878,10 @@ impl App {
 
         // Filtr biblioteki: tytuł, gra albo nazwa pliku (bez wielkości liter).
         let all = self.snapshot.clips.clone();
+        let total_all = all.len();
         let (clips, origins): (Vec<share::ClipEntry>, Vec<usize>) = if filter.is_empty() {
-            let origins = (0..all.len()).collect();
-            (all.clone(), origins)
+            // Bez filtra wystarczy jedna kopia listy (było: dwie na każdą klatkę).
+            (all.clone(), (0..total_all).collect())
         } else {
             all.iter()
                 .enumerate()
@@ -909,7 +911,10 @@ impl App {
             );
             p.label_center(
                 self.fonts.small,
-                &format!("Brak klipów pasujących do „{}”. Wyczyść filtr, aby zobaczyć wszystkie {}.", self.search, all.len()),
+                &format!(
+                    "Brak klipów pasujących do „{}”. Wyczyść filtr, aby zobaczyć wszystkie {}.",
+                    self.search, total_all
+                ),
                 Rect::new(empty.left + self.px(16), empty.top + self.px(68), empty.right - self.px(16), empty.top + self.px(96)),
                 palette.text_muted,
             );
@@ -1679,7 +1684,7 @@ impl App {
         let buttons: [(&str, Action, Icon); 4] = [
             ("Odśwież", Action::RefreshLogs, Icon::Refresh),
             ("Otwórz plik", Action::OpenLogFile, Icon::File),
-            ("Folder logów", Action::OpenLogFolder, Icon::Folder),
+            ("Log silnika", Action::OpenEngineLog, Icon::External),
             ("Archiwizuj", Action::ClearLogs, Icon::Trash),
         ];
         for (label, action, icon) in buttons {

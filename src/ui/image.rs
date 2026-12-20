@@ -7,10 +7,22 @@
 //!
 //! Miniatury są cache'owane po ścieżce i czasie modyfikacji, więc przewijanie
 //! biblioteki nie dekoduje tego samego JPEG-a w każdej klatce.
+//!
+//! **Wydajność**: JPEG zrzutu ma zwykle pełną rozdzielczość (np. 1920×1080).
+//! Skalowanie takiego obrazu filtrem HALFTONE przy każdej klatce kosztuje
+//! dziesiątki milisekund na kartę, więc dekodowanie od razu tworzy gotową
+//! miniaturę [`THUMB_W`]×[`THUMB_H`] (kadr „cover”), a rysowanie to zwykły
+//! `BitBlt` z małego bitmapu — ułamek milisekundy na kartę.
 
 use super::win32::{self, Hbitmap, Hdc, Hgdiobj, Rect};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+
+/// Szerokość gotowej miniatury w pamięci (tyle wystarcza dla karty 16:9
+/// nawet przy 150 % DPI; większe karty są rzadkie i skalują się z małego obrazu).
+pub const THUMB_W: i32 = 512;
+/// Wysokość gotowej miniatury (16:9).
+pub const THUMB_H: i32 = 288;
 
 /// Jedna gotowa miniatura.
 #[derive(Clone, Copy)]
@@ -68,34 +80,131 @@ impl Thumbnails {
 }
 
 /// Rysuje miniaturę wypełniając `rect` z zachowaniem proporcji (kadrowanie „cover”).
+///
+/// Miniatura w cache ma już proporcje 16:9 i rozmiar [`THUMB_W`]×[`THUMB_H`],
+/// więc w typowym przypadku to jeden `BitBlt` bez skalowania.
 pub fn draw_cover(hdc: Hdc, image: Image, rect: Rect) {
     if image.width <= 0 || image.height <= 0 || rect.width() <= 0 || rect.height() <= 0 {
         return;
     }
-    let scale = (rect.width() as f32 / image.width as f32)
-        .max(rect.height() as f32 / image.height as f32);
-    let draw_w = (image.width as f32 * scale).round() as i32;
-    let draw_h = (image.height as f32 * scale).round() as i32;
-    let dx = rect.left + (rect.width() - draw_w) / 2;
-    let dy = rect.top + (rect.height() - draw_h) / 2;
     unsafe {
         let memory = win32::CreateCompatibleDC(hdc);
         if memory.is_null() {
             return;
         }
         let old = win32::SelectObject(memory, image.bitmap as Hgdiobj);
-        // HALFTONE = 4: gładkie skalowanie zamiast najbliższego sąsiada.
-        win32::SetStretchBltMode(hdc, 4);
-        win32::StretchBlt(
-            hdc, dx, dy, draw_w, draw_h, memory, 0, 0, image.width, image.height, 0x00CC_0020,
-        );
+        if image.width == rect.width() && image.height == rect.height() {
+            win32::BitBlt(
+                hdc,
+                rect.left,
+                rect.top,
+                rect.width(),
+                rect.height(),
+                memory,
+                0,
+                0,
+                0x00CC_0020,
+            );
+        } else {
+            // Skala „cover” z małego źródła: tanie, bo źródło ma 512×288.
+            let scale = (rect.width() as f32 / image.width as f32)
+                .max(rect.height() as f32 / image.height as f32);
+            let draw_w = ((image.width as f32 * scale).round() as i32).max(1);
+            let draw_h = ((image.height as f32 * scale).round() as i32).max(1);
+            let dx = rect.left + (rect.width() - draw_w) / 2;
+            let dy = rect.top + (rect.height() - draw_h) / 2;
+            win32::SetStretchBltMode(hdc, 4);
+            win32::StretchBlt(
+                hdc, dx, dy, draw_w, draw_h, memory, 0, 0, image.width, image.height, 0x00CC_0020,
+            );
+        }
         win32::SelectObject(memory, old);
         win32::DeleteDC(memory);
     }
 }
 
+/// Tworzy z pełnowymiarowego bitmapu gotową miniaturę (kadr „cover” 16:9).
+fn downscale(hdc: Hdc, source: Hbitmap, width: i32, height: i32) -> Option<Image> {
+    if width <= 0 || height <= 0 {
+        return None;
+    }
+    unsafe {
+        let source_dc = win32::CreateCompatibleDC(hdc);
+        let target_dc = win32::CreateCompatibleDC(hdc);
+        if source_dc.is_null() || target_dc.is_null() {
+            if !source_dc.is_null() {
+                win32::DeleteDC(source_dc);
+            }
+            if !target_dc.is_null() {
+                win32::DeleteDC(target_dc);
+            }
+            return None;
+        }
+        let target = win32::CreateCompatibleBitmap(hdc, THUMB_W, THUMB_H);
+        if target.is_null() {
+            win32::DeleteDC(source_dc);
+            win32::DeleteDC(target_dc);
+            return None;
+        }
+        let old_source = win32::SelectObject(source_dc, source as Hgdiobj);
+        let old_target = win32::SelectObject(target_dc, target as Hgdiobj);
+        // Kadr „cover”: bierzemy środkowy fragment o proporcjach 16:9.
+        let source_ratio = width as f32 / height as f32;
+        let target_ratio = THUMB_W as f32 / THUMB_H as f32;
+        let (crop_w, crop_h) = if source_ratio > target_ratio {
+            ((height as f32 * target_ratio).round() as i32, height)
+        } else {
+            (width, (width as f32 / target_ratio).round() as i32)
+        };
+        let crop_w = crop_w.clamp(1, width);
+        let crop_h = crop_h.clamp(1, height);
+        let source_x = (width - crop_w) / 2;
+        let source_y = (height - crop_h) / 2;
+        win32::SetStretchBltMode(target_dc, 4);
+        win32::SetBrushOrgEx(target_dc, 0, 0, std::ptr::null_mut());
+        win32::StretchBlt(
+            target_dc,
+            0,
+            0,
+            THUMB_W,
+            THUMB_H,
+            source_dc,
+            source_x,
+            source_y,
+            crop_w,
+            crop_h,
+            0x00CC_0020,
+        );
+        win32::SelectObject(source_dc, old_source);
+        win32::SelectObject(target_dc, old_target);
+        win32::DeleteDC(source_dc);
+        win32::DeleteDC(target_dc);
+        Some(Image {
+            bitmap: target,
+            width: THUMB_W,
+            height: THUMB_H,
+        })
+    }
+}
+
 fn decode(path: &Path) -> Option<Image> {
-    gdiplus::load(path)
+    let full = gdiplus::load(path)?;
+    // Od razu robimy miniaturę w docelowym rozmiarze — reszta to już tanie
+    // kopiowanie pikseli. Pełny bitmap zwalniamy od razu.
+    let screen = unsafe { win32::GetDC(std::ptr::null_mut()) };
+    let thumb = if screen.is_null() {
+        None
+    } else {
+        let result = downscale(screen, full.bitmap, full.width, full.height);
+        unsafe {
+            win32::ReleaseDC(std::ptr::null_mut(), screen);
+        }
+        result
+    };
+    unsafe {
+        win32::DeleteObject(full.bitmap as Hgdiobj);
+    }
+    thumb
 }
 
 mod gdiplus {

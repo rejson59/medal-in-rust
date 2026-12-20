@@ -198,6 +198,8 @@ pub enum Action {
     SubmitEdit,
     /// Wyczyść filtr biblioteki.
     ClearSearch,
+    /// Otwórz log silnika (`medal-engine.log`) w edytorze systemowym.
+    OpenEngineLog,
     /// Włącz/wyłącz branie nazwy gry z okna foreground (`share.game_detect`).
     ToggleGameDetect,
     /// Dodaj profil dla gry, która ma teraz fokus.
@@ -305,6 +307,20 @@ pub struct App {
     pub settings: Settings,
     pub palette: Palette,
     pub fonts: Fonts,
+    /// Bufor rysowania (bitmap w pamięci) — cała klatka powstaje poza ekranem,
+    /// a na koniec idzie jeden `BitBlt`. Bez tego każdy element miga osobno.
+    pub mem_dc: Hdc,
+    pub mem_bitmap: win32::Hbitmap,
+    pub mem_size: (i32, i32),
+    mem_old: win32::Hgdiobj,
+    /// Czas ostatniej klatki (ms) i licznik wolnych klatek — diagnostyka.
+    pub frame_ms: f32,
+    pub slow_frames: u64,
+    pub last_slow_log: u64,
+    /// Licznik klatek w bieżącej sekundzie — wykrywa „ciągłe przerysowywanie”.
+    paint_count: u32,
+    paint_window: u64,
+    last_rate_log: u64,
     pub scale: f32,
     pub client: Rect,
     pub normal_rect: Rect,
@@ -400,6 +416,16 @@ impl App {
             palette: theme::palette(settings.theme),
             settings,
             fonts: Fonts::create(1.0),
+            mem_dc: ptr::null_mut(),
+            mem_bitmap: ptr::null_mut(),
+            mem_size: (0, 0),
+            mem_old: std::ptr::null_mut(),
+            frame_ms: 0.0,
+            slow_frames: 0,
+            last_slow_log: 0,
+            paint_count: 0,
+            paint_window: 0,
+            last_rate_log: 0,
             scale: 1.0,
             client: Rect::new(0, 0, 1180, 760),
             normal_rect: Rect::new(0, 0, 1180, 760),
@@ -447,6 +473,54 @@ impl App {
             .filter(|page| *page != Page::Clip)
             .unwrap_or(Page::Home);
         app
+    }
+
+    /// Zwalnia bitmapę bufora rysowania.
+    pub fn drop_back_buffer(&mut self) {
+        unsafe {
+            if !self.mem_dc.is_null() && !self.mem_old.is_null() {
+                // Najpierw odczepiamy bitmapę od DC, inaczej DeleteObject ją pominie.
+                win32::SelectObject(self.mem_dc, self.mem_old);
+                self.mem_old = std::ptr::null_mut();
+            }
+            if !self.mem_bitmap.is_null() {
+                win32::DeleteObject(self.mem_bitmap as win32::Hgdiobj);
+                self.mem_bitmap = std::ptr::null_mut();
+            }
+            if !self.mem_dc.is_null() {
+                win32::DeleteDC(self.mem_dc);
+                self.mem_dc = std::ptr::null_mut();
+            }
+            self.mem_size = (0, 0);
+        }
+    }
+
+    /// Kontekst rysowania w pamięci dla klatki o rozmiarze `rect`.
+    /// `None` = nie udało się, rysujemy wprost na ekran.
+    fn back_buffer(&mut self, screen: Hdc, rect: Rect) -> Option<Hdc> {
+        if rect.width() <= 0 || rect.height() <= 0 {
+            return None;
+        }
+        if self.mem_dc.is_null() || self.mem_size != (rect.width(), rect.height()) {
+            self.drop_back_buffer();
+            unsafe {
+                let mem = win32::CreateCompatibleDC(screen);
+                if mem.is_null() {
+                    return None;
+                }
+                let bitmap = win32::CreateCompatibleBitmap(screen, rect.width(), rect.height());
+                if bitmap.is_null() {
+                    win32::DeleteDC(mem);
+                    return None;
+                }
+                let old = win32::SelectObject(mem, bitmap as win32::Hgdiobj);
+                self.mem_old = old;
+                self.mem_dc = mem;
+                self.mem_bitmap = bitmap;
+                self.mem_size = (rect.width(), rect.height());
+            }
+        }
+        Some(self.mem_dc)
     }
 
     // ------------------------------------------------------------- cykl życia
@@ -584,6 +658,7 @@ impl App {
 
     pub fn quit(&mut self) {
         self.quitting = true;
+        self.drop_back_buffer();
         unsafe {
             if !self.hwnd.is_null() {
                 win32::DestroyWindow(self.hwnd);
@@ -913,6 +988,23 @@ impl App {
                 self.invalidate();
             }
             Action::SubmitEdit => self.finish_edit(),
+            Action::OpenEngineLog => {
+                let path = crate::paths::logs_dir().join("medal-engine.log");
+                if let Some(dir) = path.parent() {
+                    let _ = std::fs::create_dir_all(dir);
+                }
+                if !path.exists() {
+                    let _ = std::fs::write(
+                        &path,
+                        "Log silnika jest pusty — bufor jeszcze nie był uruchamiany.\n",
+                    );
+                }
+                win32::open_path(&path);
+                self.set_toast(
+                    format!("Otwieram log silnika: {}", path.display()),
+                    ToastKind::Info,
+                );
+            }
             Action::ClearSearch => {
                 self.search.clear();
                 if matches!(self.editing.as_ref().map(|edit| edit.field), Some(Field::Search)) {
@@ -1199,6 +1291,7 @@ impl App {
                 task::refresh(&self.bus);
             }
             Event::Saved(Err(error)) => self.set_toast(error, ToastKind::Error),
+            Event::RefreshRequest => task::refresh(&self.bus),
             Event::Shared(url) => {
                 let copied = if self.hwnd.is_null() {
                     false
@@ -1282,13 +1375,13 @@ impl App {
 
         // Wygaszanie podświetleń: 120 ms na zmianę stanu.
         let step = if self.anim_enabled && delta > 0.0 {
-            delta / 0.12
+            (delta / 0.12).min(0.5)
         } else {
             1.0
         };
         for (action, value) in self.hover.iter_mut() {
             let goal = if Some(action.clone()) == target { 1.0 } else { 0.0 };
-            if (*value - goal).abs() > 0.001 {
+            if (*value - goal).abs() > 0.02 {
                 if *value < goal {
                     *value = (*value + step).min(goal);
                 } else {
@@ -1371,6 +1464,8 @@ impl App {
         self.scale = win32::dpi_scale(self.hwnd);
         self.fonts.destroy();
         self.fonts = Fonts::create(self.scale);
+        // Bufor rysowania ma rozmiar w pikselach — po zmianie DPI odtwarzamy go.
+        self.drop_back_buffer();
         if let Some(rect) = suggested {
             unsafe {
                 win32::SetWindowPos(
@@ -1651,15 +1746,73 @@ impl App {
     }
 
     fn on_paint(&mut self) {
+        let started = std::time::Instant::now();
         unsafe {
             let mut paint: win32::PaintStruct = std::mem::zeroed();
             let hdc = win32::BeginPaint(self.hwnd, &mut paint);
             if !hdc.is_null() {
                 let mut client = Rect::default();
                 win32::GetClientRect(self.hwnd, &mut client);
-                self.render(hdc, client);
+                match self.back_buffer(hdc, client) {
+                    Some(mem) => {
+                        self.render(mem, client);
+                        // Jedno kopiowanie całej klatki — brak migotania.
+                        win32::BitBlt(
+                            hdc,
+                            0,
+                            0,
+                            client.width(),
+                            client.height(),
+                            mem,
+                            0,
+                            0,
+                            0x00CC_0020,
+                        );
+                    }
+                    None => self.render(hdc, client),
+                }
             }
             win32::EndPaint(self.hwnd, &paint);
+        }
+        self.frame_ms = started.elapsed().as_secs_f32() * 1000.0;
+        // Ile klatek na sekundę naprawdę malujemy? Jeśli okno przerysowuje się
+        // ciągle bez powodu, to widać to w logu jako konkretną liczbę.
+        let second = now_secs();
+        if second != self.paint_window {
+            self.paint_window = second;
+            self.paint_count = 0;
+        } else {
+            self.paint_count += 1;
+            if self.paint_count > 40 && second.saturating_sub(self.last_rate_log) >= 10 {
+                self.last_rate_log = second;
+                crate::logging::log_warn(
+                    "ui",
+                    &format!(
+                        "wysoka częstość rysowania: {} klatek/s (strona {}, {:.1} ms/klatkę)",
+                        self.paint_count,
+                        self.page.key(),
+                        self.frame_ms
+                    ),
+                );
+            }
+        }
+        if self.frame_ms > 24.0 {
+            self.slow_frames += 1;
+            let now = now_secs();
+            // Logowanie co najwyżej raz na 5 s — żeby diagnostyka nie zalewała pliku.
+            if now.saturating_sub(self.last_slow_log) >= 5 {
+                self.last_slow_log = now;
+                crate::logging::log_warn(
+                    "ui",
+                    &format!(
+                        "wolna klatka: {:.1} ms (strona {}, {} hotspotów, skala {:.2})",
+                        self.frame_ms,
+                        self.page.key(),
+                        self.hotspots.len(),
+                        self.scale
+                    ),
+                );
+            }
         }
     }
 

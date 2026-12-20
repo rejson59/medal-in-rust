@@ -107,6 +107,8 @@ pub enum Event {
     Toast(String, ToastKind),
     /// Klip wysłany do chmury — link gotowy do wklejenia.
     Shared(String),
+    /// Prośba o odświeżenie stanu (np. po weryfikacji startu silnika).
+    RefreshRequest,
 }
 
 pub struct Bus {
@@ -384,17 +386,57 @@ pub fn start_engine(bus: &Arc<Bus>) {
                     "engine",
                     &format!("uruchomiono bufor (pid {}), log: {}", child.id(), log_path.display()),
                 );
-                bus.post(Event::Control(Ok(format!(
-                    "Bufor startuje (pid {}). Klip zapiszesz klawiszem {}.",
-                    child.id(),
-                    cfg.hotkey
-                ))));
+                let pid = child.id();
+                // Silnik może od razu paść (brak FFmpeg, zajęty enkoder, zły
+                // config). Sprawdzamy PING przez ~4 s i pokazujemy ostatnie
+                // linie logu silnika, zamiast milczącego „Bufor zatrzymany”.
+                let mut alive = false;
+                for _ in 0..20 {
+                    if crate::ipc::request(cfg.control_port, &control_line(&cfg, "PING")).is_ok() {
+                        alive = true;
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(200));
+                }
+                if alive {
+                    bus.post(Event::Control(Ok(format!(
+                        "Bufor działa (pid {pid}). Klip zapiszesz klawiszem {}.",
+                        cfg.hotkey
+                    ))));
+                } else {
+                    let reason = engine_log_tail(&log_path, 4);
+                    crate::logging::log_error(
+                        "engine",
+                        &format!("bufor nie wystartował (pid {pid}): {reason}"),
+                    );
+                    bus.post(Event::Control(Err(format!(
+                        "Bufor nie wystartował: {reason} Pełny log: {}",
+                        log_path.display()
+                    ))));
+                }
+                bus.post(Event::RefreshRequest);
             }
             Err(error) => bus.post(Event::Control(Err(format!(
                 "Nie udało się uruchomić bufora: {error}"
             )))),
         }
     });
+}
+
+/// Ostatnie niepuste linie logu silnika — konkretny powód zamiast ogólnika.
+fn engine_log_tail(path: &Path, count: usize) -> String {
+    let text = std::fs::read_to_string(path).unwrap_or_default();
+    let mut lines: Vec<&str> = text
+        .lines()
+        .rev()
+        .filter(|line| !line.trim().is_empty())
+        .take(count)
+        .collect();
+    lines.reverse();
+    if lines.is_empty() {
+        return String::from("brak wpisów w logu silnika.");
+    }
+    lines.join(" ")
 }
 
 pub fn stop_engine(bus: &Arc<Bus>) {

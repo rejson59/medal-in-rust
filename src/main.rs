@@ -121,6 +121,8 @@ fn run(argv: &[String]) -> i32 {
         "run" | "start" | "record" => {
             if args.dry_run {
                 print_plan(&cfg)
+            } else if already_running(&cfg, &args) {
+                0
             } else {
                 session::run(cfg)
             }
@@ -192,6 +194,24 @@ fn load_config(explicit: Option<&Path>) -> Result<Config, String> {
         return Config::load(default);
     }
     Ok(Config::default())
+}
+
+/// Drugi bufor na tym samym porcie to podwójne kodowanie i walka o port —
+/// dlatego `medal run` kończy się od razu, gdy bufor już odpowiada.
+/// `--force` pozwala wystartować mimo to (np. po zawieszeniu starego procesu).
+fn already_running(cfg: &Config, args: &cli::Args) -> bool {
+    if args.force {
+        return false;
+    }
+    let line = format!("PING {}", cfg.control_token);
+    if crate::ipc::request(cfg.control_port, &line).is_ok() {
+        println!(
+            "medal: bufor już działa na porcie {} — nic nie uruchamiam (--force wymusza drugi).",
+            cfg.control_port
+        );
+        return true;
+    }
+    false
 }
 
 fn apply_overrides(cfg: &mut Config, args: &cli::Args) {

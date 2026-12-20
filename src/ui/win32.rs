@@ -559,6 +559,7 @@ extern "system" {
     pub fn Polygon(hdc: Hdc, points: *const Point, count: i32) -> Bool;
     pub fn Ellipse(hdc: Hdc, left: i32, top: i32, right: i32, bottom: i32) -> Bool;
     pub fn SetStretchBltMode(hdc: Hdc, mode: i32) -> i32;
+    pub fn SetBrushOrgEx(hdc: Hdc, x: i32, y: i32, previous: *mut Point) -> Bool;
     pub fn StretchBlt(
         dst: Hdc,
         x: i32,
