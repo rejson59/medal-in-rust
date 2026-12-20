@@ -673,19 +673,69 @@ impl App {
                 Some(Icon::Stop),
             );
         } else {
+            let starting = self.engine_starting;
             self.button(
                 p,
                 toggle,
-                "Uruchom bufor",
+                if starting { "Startuję…" } else { "Uruchom bufor" },
                 Action::StartEngine,
                 super::widgets::ButtonKind::Ghost,
-                true,
+                !starting,
                 Some(Icon::Play),
             );
         }
 
+        // Karta problemu: pokazuje się, dopóki coś jest naprawdę zepsute
+        // (brak FFmpeg, martwy silnik) — z akcją naprawy zamiast tylko tosta.
+        let mut stats_top = status_card.bottom + self.px(16);
+        if let Some(problem) = self.problem.clone() {
+            let card_h = self.px(112);
+            let problem_card = Rect::new(area.left, stats_top, area.right, stats_top + card_h);
+            p.card(problem_card, self.px(12), palette.surface, palette.warning);
+            p.label(
+                self.fonts.body_strong,
+                "Coś nie działa — oto co zrobić",
+                Rect::new(
+                    problem_card.left + self.px(18),
+                    problem_card.top + self.px(10),
+                    problem_card.right - self.px(18),
+                    problem_card.top + self.px(32),
+                ),
+                palette.warning,
+            );
+            p.text(
+                self.fonts.small,
+                &problem,
+                Rect::new(
+                    problem_card.left + self.px(18),
+                    problem_card.top + self.px(34),
+                    problem_card.right - self.px(18),
+                    problem_card.top + self.px(74),
+                ),
+                palette.text_soft,
+                win32::DT_LEFT | win32::DT_TOP | win32::DT_WORDBREAK,
+            );
+            let button_h = self.px(30);
+            let mut bx = problem_card.right - self.px(18);
+            for (label, action, kind) in [
+                ("Ukryj", Action::DismissProblem, super::widgets::ButtonKind::Ghost),
+                ("Instrukcja", Action::OpenFfmpegGuide, super::widgets::ButtonKind::Ghost),
+                ("Zainstaluj FFmpeg", Action::FixFfmpeg, super::widgets::ButtonKind::Primary),
+            ] {
+                let width = p.text_width(self.fonts.body, label) + self.px(36);
+                let rect = Rect::new(
+                    bx - width,
+                    problem_card.bottom - button_h - self.px(10),
+                    bx,
+                    problem_card.bottom - self.px(10),
+                );
+                self.button(p, rect, label, action, kind, true, None);
+                bx -= width + self.px(8);
+            }
+            stats_top = problem_card.bottom + self.px(16);
+        }
+
         // Cztery kafelki ze statystykami.
-        let stats_top = status_card.bottom + self.px(16);
         let gap = self.px(12);
         let tile_w = (area.width() - gap * 3) / 4;
         let tile_h = self.px(78);

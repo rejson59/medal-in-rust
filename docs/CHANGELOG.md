@@ -3,6 +3,27 @@
 Wersjonowanie: `MAJOR.MINOR.PATCH` — każda wersja to gotowe binarki w
 [Releases](https://github.com/rejson59/medal-in-rust/releases) z `SHA256SUMS.txt`.
 
+## [1.8.1] — 2026-12-19
+
+**Naprawy: „nie chce się uruchomić” i brak informacji**
+
+- **Brak FFmpeg to najczęstsza przyczyna martwego bufora** — aplikacja sprawdza
+  środowisko już przy starcie okna i pokazuje na stronie Start **trwałą kartę
+  problemu** (zamiast znikającego tosta) z przyciskami:
+  **„Zainstaluj FFmpeg”** (winget, jeden klik), **„Instrukcja”**
+  (ffmpeg.org) i **„Ukryj”**.
+- **Samonaprawa ścieżki**: jeśli `ffmpeg.exe` leży w typowym miejscu
+  (`WinGet`, `scoop`, `choco`, `C:\ffmpeg\bin`, `Program Files`), aplikacja
+  sama zapisuje `ffmpeg_path` w `medal.toml` i loguje to jako „wykryto FFmpeg”.
+- **Koniec z wieloma buforami**: „Uruchom bufor” ma blokadę na czas startu
+  (przycisk pokazuje „Startuję…”), więc szybkie klikanie nie tworzy już
+  czterech procesów `medal run` naraz.
+- Zamiast uruchamiać proces, który padnie w pierwszej sekundzie, start jest
+  **weryfikowany przez FFmpeg + PING**; nieudany start daje trwały komunikat
+  z powodem z końca `medal-engine.log`.
+- Próg „wolnej klatki” w logu podniesiony do 32 ms — pierwsza klatka po
+  starcie (fonty, GDI+) nie zaśmieca już logu.
+
 ## [1.8.0] — 2026-12-19
 
 **Nowe**

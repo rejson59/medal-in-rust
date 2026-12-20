@@ -89,6 +89,17 @@ Program szuka `medal.exe` obok siebie (a potem w `PATH`), nigdy „w katalogu bi
 Skróty nie przechwytują pisania: nie ma pól tekstowych, a wszystkie kombinacje
 wymagają `Ctrl` lub klawisza funkcyjnego.
 
+## Gdy coś nie działa
+
+Strona **Start** pokazuje trwałą kartę problemu, dopóki przyczyna nie zniknie —
+z akcją naprawy, nie tylko komunikatem:
+
+| Problem | Co robi aplikacja |
+| --- | --- |
+| Brak FFmpeg | karta z przyciskami „Zainstaluj FFmpeg” (winget), „Instrukcja”, „Ukryj”; przy starcie okna szuka też `ffmpeg.exe` w WinGet/scoop/choco/`C:\ffmpeg\bin` i zapisuje ścieżkę w `medal.toml` |
+| Silnik padł przy starcie | start jest weryfikowany (PING), a karta pokazuje ostatnie linie `medal-engine.log` |
+| Kliknięto „Uruchom bufor” kilka razy | druga próba jest ignorowana, dopóki trwa pierwsza („Startuję…”) |
+
 ## Edytor klipu
 
 Strona **Klip** ma pod podglądem oś czasu z dwoma uchwytami:

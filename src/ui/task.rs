@@ -109,6 +109,8 @@ pub enum Event {
     Shared(String),
     /// Prośba o odświeżenie stanu (np. po weryfikacji startu silnika).
     RefreshRequest,
+    /// Trwały problem do pokazania w oknie (`None` = problem rozwiązany).
+    Problem(Option<String>),
 }
 
 pub struct Bus {
@@ -305,17 +307,66 @@ pub fn refresh_provider(bus: &Arc<Bus>) {
 }
 
 /// `medal run` uruchomiony bez okna konsoli, z wyjściem do pliku logu.
+/// Upewnia się, że FFmpeg jest dostępny. Jeśli konfiguracja nie zna ścieżki,
+/// ale plik jest w typowym miejscu instalacji, zapisujemy ją sami (samonaprawa).
+fn ensure_ffmpeg(cfg: &mut Config) -> Result<(), String> {
+    if crate::ffmpeg::Ffmpeg::detect(cfg).is_ok() {
+        return Ok(());
+    }
+    if let Some(found) = crate::ffmpeg::discover() {
+        let path = found.display().to_string();
+        match edit_engine_config(|config| config.ffmpeg_path = path.clone()) {
+            Ok(updated) => {
+                crate::logging::log_info(
+                    "engine",
+                    &format!("wykryto FFmpeg i zapisano ścieżkę: {path}"),
+                );
+                *cfg = updated;
+            }
+            Err(error) => crate::logging::log_warn("engine", &error),
+        }
+    }
+    crate::ffmpeg::Ffmpeg::detect(cfg).map(|_| ())
+}
+
+/// Sprawdzenie środowiska przy starcie okna: brak FFmpeg od razu widać na
+/// stronie Start, zanim użytkownik kliknie „Uruchom bufor”.
+pub fn check_environment(bus: &Arc<Bus>) {
+    let bus = Arc::clone(bus);
+    spawn(move || {
+        let (_, loaded) = load_config();
+        let mut cfg = loaded.unwrap_or_default();
+        match ensure_ffmpeg(&mut cfg) {
+            Ok(()) => bus.post(Event::Problem(None)),
+            Err(reason) => bus.post(Event::Problem(Some(format!(
+                "Bufor nie może nagrywać, bo nie ma FFmpeg. {reason}"
+            )))),
+        }
+    });
+}
+
 pub fn start_engine(bus: &Arc<Bus>) {
     let bus = Arc::clone(bus);
     spawn(move || {
         let (config_path, loaded) = load_config();
-        let cfg = match loaded {
+        let mut cfg = match loaded {
             Ok(cfg) => cfg,
             Err(error) => {
                 bus.post(Event::Control(Err(error)));
                 return;
             }
         };
+        // Samonaprawa + czytelny komunikat, gdy nie ma czym nagrywać.
+        if let Err(reason) = ensure_ffmpeg(&mut cfg) {
+            crate::logging::log_error("engine", &format!("brak FFmpeg: {reason}"));
+            bus.post(Event::Problem(Some(format!(
+                "Bufor nie może nagrywać, bo nie ma FFmpeg. {reason}"
+            ))));
+            bus.post(Event::Control(Err(String::from(
+                "Brak FFmpeg — zainstaluj go przyciskiem „Zainstaluj FFmpeg”.",
+            ))));
+            return;
+        }
         if crate::ipc::request(cfg.control_port, &control_line(&cfg, "PING")).is_ok() {
             bus.post(Event::Control(Ok(
                 "Bufor już działa — nic nie trzeba robić.".to_string(),
@@ -399,6 +450,7 @@ pub fn start_engine(bus: &Arc<Bus>) {
                     std::thread::sleep(Duration::from_millis(200));
                 }
                 if alive {
+                    bus.post(Event::Problem(None));
                     bus.post(Event::Control(Ok(format!(
                         "Bufor działa (pid {pid}). Klip zapiszesz klawiszem {}.",
                         cfg.hotkey
@@ -409,9 +461,12 @@ pub fn start_engine(bus: &Arc<Bus>) {
                         "engine",
                         &format!("bufor nie wystartował (pid {pid}): {reason}"),
                     );
-                    bus.post(Event::Control(Err(format!(
-                        "Bufor nie wystartował: {reason} Pełny log: {}",
+                    bus.post(Event::Problem(Some(format!(
+                        "Bufor nie wystartował: {reason}\nPełny log: {}",
                         log_path.display()
+                    ))));
+                    bus.post(Event::Control(Err(format!(
+                        "Bufor nie wystartował: {reason}"
                     ))));
                 }
                 bus.post(Event::RefreshRequest);
@@ -497,6 +552,66 @@ pub fn set_poster(bus: &Arc<Bus>, path: PathBuf, at: f64) {
             }
             Err(error) => bus.post(Event::Toast(error, ToastKind::Error)),
         }
+    });
+}
+
+/// Instaluje FFmpeg przez `winget` (Windows 10/11 21H1+), a potem zapisuje
+/// znalezioną ścieżkę w `medal.toml`. Jeden klik zamiast szukania ręcznego.
+pub fn install_ffmpeg(bus: &Arc<Bus>) {
+    let bus = Arc::clone(bus);
+    spawn(move || {
+        let Some(winget) = crate::ffmpeg::find_binary("winget") else {
+            bus.post(Event::Problem(Some(String::from(
+                "Nie ma `winget` na tym komputerze. Zainstaluj FFmpeg ręcznie:                  ffmpeg.org/download.html, a potem wpisz ścieżkę w Ustawieniach.",
+            ))));
+            return;
+        };
+        let mut command = std::process::Command::new(&winget);
+        command.args([
+            "install",
+            "--id",
+            "Gyan.FFmpeg",
+            "-e",
+            "--accept-source-agreements",
+            "--accept-package-agreements",
+            "--disable-interactivity",
+        ]);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        }
+        match command.output() {
+            Ok(output) if output.status.success() => {
+                crate::logging::log_info("engine", "winget zainstalowal FFmpeg");
+                match crate::ffmpeg::discover() {
+                    Some(found) => {
+                        let path = found.display().to_string();
+                        match edit_engine_config(|config| config.ffmpeg_path = path.clone()) {
+                            Ok(_) => bus.post(Event::Control(Ok(format!(
+                                "FFmpeg zainstalowany i zapisany: {path}"
+                            )))),
+                            Err(error) => bus.post(Event::Control(Err(error))),
+                        }
+                        bus.post(Event::Problem(None));
+                    }
+                    None => bus.post(Event::Problem(Some(String::from(
+                        "winget zgłosił sukces, ale nie znalazłem ffmpeg.exe.                          Uruchom ponownie komputer i kliknij „Uruchom bufor”.",
+                    )))),
+                }
+            }
+            Ok(output) => {
+                let err = String::from_utf8_lossy(&output.stderr);
+                let short: String = err.trim().chars().take(240).collect();
+                bus.post(Event::Problem(Some(format!(
+                    "winget nie zainstalował FFmpeg: {short}"
+                ))));
+            }
+            Err(error) => bus.post(Event::Problem(Some(format!(
+                "Nie udało się uruchomić winget: {error}"
+            )))),
+        }
+        bus.post(Event::RefreshRequest);
     });
 }
 

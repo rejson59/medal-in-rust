@@ -488,7 +488,64 @@ fn parse_encoders(text: &str) -> Vec<String> {
     out
 }
 
+/// Miejsca, w których FFmpeg ląduje po typowych instalacjach na Windows.
+/// Sprawdzamy je, gdy nie ma go w `PATH` — użytkownik nie musi nic wpisywać.
+fn common_locations(name: &str) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        let local = PathBuf::from(local);
+        dirs.push(local.join("Microsoft/WinGet/Links"));
+        // Paczki winget/scoop/choco trzymają binarkę w podkatalogu.
+        for root in [
+            local.join("Microsoft/WinGet/Packages"),
+            local.join("ffmpeg/bin"),
+            local.join("Programs/ffmpeg/bin"),
+            local.join("scoop/shims"),
+        ] {
+            dirs.push(root.clone());
+            if let Ok(entries) = std::fs::read_dir(&root) {
+                for entry in entries.flatten() {
+                    dirs.push(entry.path());
+                    dirs.push(entry.path().join("bin"));
+                }
+            }
+        }
+    }
+    for var in ["ProgramFiles", "ProgramFiles(x86)", "ProgramData"] {
+        if let Some(base) = std::env::var_os(var) {
+            dirs.push(PathBuf::from(base).join("ffmpeg/bin"));
+        }
+    }
+    if let Some(choco) = std::env::var_os("ChocolateyInstall") {
+        dirs.push(PathBuf::from(choco).join("bin"));
+    }
+    dirs.push(PathBuf::from("C:/ffmpeg/bin"));
+    let exts: &[&str] = if cfg!(windows) { &["", ".exe"] } else { &[""] };
+    let mut found = Vec::new();
+    for dir in dirs {
+        for ext in exts {
+            let candidate = dir.join(format!("{name}{ext}"));
+            if candidate.is_file() {
+                found.push(candidate);
+            }
+        }
+    }
+    found
+}
+
+/// Szuka FFmpeg w typowych miejscach instalacji (bez zaglądania do `PATH`).
+/// Wynik zapisujemy w `medal.toml`, więc kolejne uruchomienia są natychmiastowe.
+pub fn discover() -> Option<PathBuf> {
+    if let Some(found) = common_locations("ffmpeg").into_iter().next() {
+        return Some(found);
+    }
+    find_binary("ffmpeg")
+}
+
 pub fn find_binary(name: &str) -> Option<PathBuf> {
+    if let Some(found) = common_locations(name).into_iter().next() {
+        return Some(found);
+    }
     let is_pathy = name.contains('/') || name.contains('\\') || name.contains(':');
     if is_pathy {
         let p = PathBuf::from(name);

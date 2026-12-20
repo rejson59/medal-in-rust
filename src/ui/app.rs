@@ -206,6 +206,12 @@ pub enum Action {
     SubmitEdit,
     /// Wyczyść filtr biblioteki.
     ClearSearch,
+    /// Zainstaluj FFmpeg przez winget i zapisz ścieżkę.
+    FixFfmpeg,
+    /// Otwórz stronę pobierania FFmpeg (gdy winget nie pomoże).
+    OpenFfmpegGuide,
+    /// Ukryj kartę problemu (użytkownik wie, co robić).
+    DismissProblem,
     /// Otwórz log silnika (`medal-engine.log`) w edytorze systemowym.
     OpenEngineLog,
     /// Włącz/wyłącz branie nazwy gry z okna foreground (`share.game_detect`).
@@ -369,6 +375,10 @@ pub struct App {
     pub search: String,
     /// Aktywnie edytowane pole tekstowe (jeśli jakieś).
     pub editing: Option<Editing>,
+    /// Trwały problem pokazywany na stronie Start (brak FFmpeg, martwy silnik…).
+    pub problem: Option<String>,
+    /// Trwa próba startu bufora — blokuje podwójne kliknięcia.
+    pub engine_starting: bool,
     /// Który uchwyt timeline jest właśnie przeciągany.
     pub dragging_trim: Option<TrimHandle>,
     /// Prostokąt osi czasu z ostatniej klatki — z niego liczymy czas z pozycji myszy.
@@ -473,6 +483,8 @@ impl App {
             trim_to: 15.0,
             search: String::new(),
             editing: None,
+            problem: None,
+            engine_starting: false,
             dragging_trim: None,
             trim_range: Rect::default(),
             onboarding_step: 0,
@@ -629,6 +641,9 @@ impl App {
         task::refresh(&self.bus);
         task::refresh_provider(&self.bus);
         task::refresh_logs(&self.bus);
+        // Od razu sprawdzamy środowisko (FFmpeg), żeby problem był widoczny
+        // przed pierwszym kliknięciem „Uruchom bufor”.
+        task::check_environment(&self.bus);
     }
 
     /// Pokazuje okno (z zasobnika) i przywraca poprzedni stan.
@@ -781,9 +796,28 @@ impl App {
                 }
             }
             Action::StartEngine => {
+                // Jedno kliknięcie = jedna próba. Bez tej blokady szybkie
+                // klikanie tworzyło kilka procesów `medal run` naraz.
+                if self.engine_starting || self.snapshot.running {
+                    self.set_toast(
+                        "Bufor już startuje — czekam na odpowiedź silnika…",
+                        ToastKind::Info,
+                    );
+                    return;
+                }
+                self.engine_starting = true;
                 task::start_engine(&self.bus);
                 self.set_toast("Uruchamiam bufor powtórki…", ToastKind::Info);
+                self.invalidate();
             }
+            Action::FixFfmpeg => {
+                task::install_ffmpeg(&self.bus);
+                self.set_toast("Instaluję FFmpeg przez winget…", ToastKind::Info);
+            }
+            Action::OpenFfmpegGuide => {
+                win32::open_url("https://ffmpeg.org/download.html");
+            }
+            Action::DismissProblem => self.problem = None,
             Action::StopEngine => {
                 task::stop_engine(&self.bus);
                 self.set_toast("Zatrzymuję bufor…", ToastKind::Info);
@@ -1315,6 +1349,10 @@ impl App {
             Event::Snapshot(snapshot) => {
                 let was_running = self.snapshot.running;
                 self.snapshot = *snapshot;
+                if self.snapshot.running {
+                    self.engine_starting = false;
+                    self.problem = None;
+                }
                 if was_running != self.snapshot.running {
                     crate::logging::log_info(
                         "engine",
@@ -1371,6 +1409,11 @@ impl App {
             }
             Event::Saved(Err(error)) => self.set_toast(error, ToastKind::Error),
             Event::RefreshRequest => task::refresh(&self.bus),
+            Event::Problem(problem) => {
+                self.problem = problem;
+                self.engine_starting = false;
+                self.invalidate();
+            }
             Event::Shared(url) => {
                 let copied = if self.hwnd.is_null() {
                     false
@@ -1387,10 +1430,14 @@ impl App {
                 task::refresh(&self.bus);
             }
             Event::Control(Ok(message)) => {
+                self.engine_starting = false;
                 self.set_toast(message, ToastKind::Success);
                 task::refresh(&self.bus);
             }
-            Event::Control(Err(error)) => self.set_toast(error, ToastKind::Error),
+            Event::Control(Err(error)) => {
+                self.engine_starting = false;
+                self.set_toast(error, ToastKind::Error);
+            }
             Event::Update(Ok(CheckOutcome::UpToDate)) => {
                 self.update = UpdateUi::UpToDate;
                 self.update_checked = Some(time_text(now_secs()));
@@ -1875,7 +1922,7 @@ impl App {
                 );
             }
         }
-        if self.frame_ms > 24.0 {
+        if self.frame_ms > 32.0 {
             self.slow_frames += 1;
             let now = now_secs();
             // Logowanie co najwyżej raz na 5 s — żeby diagnostyka nie zalewała pliku.
