@@ -137,7 +137,7 @@ jobs:
             if ($code -ne 0) { throw "selftest UI zakonczyl sie kodem $code" }
             if (-not (Test-Path $report)) { throw 'brak raportu selftestu' }
             if ($text -notmatch '^OK') { throw "raport selftestu nie zaczyna sie od OK: $text" }
-            foreach ($page in @('Start', 'Klipy', 'Ustawienia', 'Aktualizacje', 'Dziennik')) {
+            foreach ($page in @('Start', 'Biblioteka', 'Klip', 'Ustawienia', 'Aktualizacje', 'Dziennik')) {
               if ($text -notmatch [regex]::Escape($page)) { throw "selftest nie odwiedzil strony $page" }
             }
           } catch {
