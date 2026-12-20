@@ -785,12 +785,14 @@ impl App {
             trim.top + self.px(74),
         );
         p.round_fill(range, self.px(4), palette.surface_alt);
-        let from_ratio = (self.trim_from / clip.seconds.max(0.1)).clamp(0.0, 1.0);
-        let to_ratio = (self.trim_to / clip.seconds.max(0.1)).clamp(0.0, 1.0);
+        let duration = clip.seconds.max(0.1);
+        let from_ratio = (self.trim_from / duration).clamp(0.0, 1.0) as f32;
+        let to_ratio = (self.trim_to / duration).clamp(0.0, 1.0) as f32;
+        let width_px = range.width() as f32;
         let selected = Rect::new(
-            range.left + (range.width() as f32 * from_ratio) as i32,
+            range.left + (width_px * from_ratio) as i32,
             range.top,
-            range.left + (range.width() as f32 * to_ratio.max(from_ratio + 0.02)) as i32,
+            range.left + (width_px * to_ratio.max(from_ratio + 0.02)) as i32,
             range.bottom,
         );
         p.round_fill(selected, self.px(4), palette.accent);

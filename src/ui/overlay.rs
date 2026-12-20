@@ -14,7 +14,7 @@
 
 use super::draw::{Fonts, Painter};
 use super::theme;
-use super::win32::{self, Colorref, Hdc, Hwnd, Lparam, Lresult, Point, Rect, Wparam};
+use super::win32::{self, Colorref, Hwnd, Lparam, Lresult, Point, Rect, Wparam};
 use crate::overlay::{Corner, Kind};
 use std::collections::VecDeque;
 use std::ffi::c_void;

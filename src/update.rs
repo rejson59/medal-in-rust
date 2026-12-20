@@ -1173,17 +1173,27 @@ mod tests {
 
     #[test]
     fn reads_github_release_with_installer_asset() {
-        let text = r#"{
-            "tag_name": "v1.6.0",
-            "body": "\n## Co nowego w v1.6.0\n- szybszy start\n- nowe skróty",
-            "html_url": "https://github.com/rejson59/medal-in-rust/releases/tag/v1.6.0",
+        // Wersja w teście nie może być zaszyta na sztywno — inaczej każdy
+        // bump `Cargo.toml` przewraca asercję „jest nowsza”.
+        let major = CURRENT_VERSION
+            .split('.')
+            .next()
+            .and_then(|part| part.parse::<u32>().ok())
+            .unwrap_or(1);
+        let newer = format!("{}.0.0", major + 1);
+        let text = format!(
+            r#"{{
+            "tag_name": "v{newer}",
+            "body": "\n## Co nowego w v{newer}\n- szybszy start\n- nowe skróty",
+            "html_url": "https://github.com/rejson59/medal-in-rust/releases/tag/v{newer}",
             "assets": [
-                {"name": "medal-windows-x86_64.zip", "size": 500, "browser_download_url": "https://github.com/x/medal-windows.zip"},
-                {"name": "medal-desktop-setup.exe", "size": 900, "browser_download_url": "https://github.com/x/medal-desktop-setup.exe"}
+                {{"name": "medal-windows-x86_64.zip", "size": 500, "browser_download_url": "https://github.com/x/medal-windows.zip"}},
+                {{"name": "medal-desktop-setup.exe", "size": 900, "browser_download_url": "https://github.com/x/medal-desktop-setup.exe"}}
             ]
-        }"#;
-        let release = parse_release(text).expect("release");
-        assert_eq!(release.version, "v1.6.0");
+        }}"#
+        );
+        let release = parse_release(&text).expect("release");
+        assert_eq!(release.version, format!("v{newer}"));
         assert_eq!(
             release.download_url.as_deref(),
             Some("https://github.com/x/medal-desktop-setup.exe")
@@ -1191,7 +1201,7 @@ mod tests {
         assert_eq!(release.size, Some(900));
         assert!(release.is_newer_than_current());
         let summary = release.summary(3);
-        assert_eq!(summary[0], "Co nowego w v1.6.0");
+        assert_eq!(summary[0], format!("Co nowego w v{newer}"));
         assert_eq!(summary[1], "szybszy start");
     }
 

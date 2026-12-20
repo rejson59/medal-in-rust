@@ -134,7 +134,8 @@ pub enum Icon {
     Trash,
 }
 
-#[derive(Clone, PartialEq, Eq, Debug)]
+// Bez `Eq`: `SetTrim(f64)` niesie ułamek sekundy (f64 nie jest Eq).
+#[derive(Clone, PartialEq, Debug)]
 pub enum Action {
     ShowWindow,
     Quit,

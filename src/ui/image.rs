@@ -10,7 +10,6 @@
 
 use super::win32::{self, Hbitmap, Hdc, Hgdiobj, Rect};
 use std::collections::HashMap;
-use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 
 /// Jedna gotowa miniatura.
