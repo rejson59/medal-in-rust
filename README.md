@@ -116,6 +116,10 @@ i nie zabiera klatek grze.
 - **zasobnik**: lewy klik pokazuje okno, prawy daje *Zapisz klip*, *Uruchom/Zatrzymaj
   bufor*, *Ustawienia*, *Sprawdź aktualizacje*, *Zakończ*; minimalizacja i zamknięcie
   mogą chować okno do zasobnika,
+- **nakładka nad grą**: karta „klip zapisany” rysowana warstwowym oknem Win32 —
+  bez zabierania fokusu grze i z kliknięciami przechodzącymi na wierzch,
+- **linki do udostępniania**: „Link” przy klipie wysyła nagranie do Supabase
+  Storage (strumień WinHTTP) i wkleja publiczny adres do schowka,
 - **aktualizacje z GitHuba** (albo z własnego manifestu JSON): sprawdzenie wersji,
   changelog, pobranie instalatora z postępem, instalacja po potwierdzeniu,
 - **log do pliku** z rotacją 1 MiB, ustawienia i stan okna w `%APPDATA%\medal\settings.toml`,

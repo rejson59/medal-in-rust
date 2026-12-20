@@ -527,7 +527,7 @@ impl App {
             p.label(
                 self.fonts.body_strong,
                 &name,
-                Rect::new(row.left + self.px(16), row.top + self.px(10), row.right - self.px(300), row.top + self.px(34)),
+                Rect::new(row.left + self.px(16), row.top + self.px(10), row.right - self.px(372), row.top + self.px(34)),
                 palette.text,
             );
             let meta = format!(
@@ -540,13 +540,13 @@ impl App {
             p.label(
                 self.fonts.small,
                 &meta,
-                Rect::new(row.left + self.px(16), row.top + self.px(32), row.right - self.px(300), row.bottom - self.px(6)),
+                Rect::new(row.left + self.px(16), row.top + self.px(32), row.right - self.px(372), row.bottom - self.px(6)),
                 palette.text_muted,
             );
             let open = Rect::new(
-                row.right - self.px(216),
+                row.right - self.px(300),
                 row.top + (row_h - self.px(30)) / 2,
-                row.right - self.px(128),
+                row.right - self.px(212),
                 row.top + (row_h + self.px(30)) / 2,
             );
             self.button(
@@ -558,8 +558,23 @@ impl App {
                 true,
                 None,
             );
+            let share = Rect::new(
+                row.right - self.px(206),
+                open.top,
+                row.right - self.px(112),
+                open.bottom,
+            );
+            self.button(
+                p,
+                share,
+                "Link",
+                Action::ShareClip(index),
+                super::widgets::ButtonKind::Ghost,
+                true,
+                None,
+            );
             let reveal = Rect::new(
-                row.right - self.px(120),
+                row.right - self.px(106),
                 open.top,
                 row.right - self.px(16),
                 open.bottom,

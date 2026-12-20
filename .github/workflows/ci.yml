@@ -181,6 +181,27 @@ jobs:
             exit 1
           }
 
+      - name: Nakladka nad gra (warstwowe okno powiadomien)
+        shell: pwsh
+        run: |
+          '== krok: nakladka ==' | Out-File -Append build-desktop.log
+          $log = Join-Path $env:MEDAL_HOME 'state\logs\medal-desktop.log'
+          $before = if (Test-Path $log) { (Get-Content $log).Count } else { 0 }
+          $proc = Start-Process -FilePath 'target\release\medal.exe' `
+            -ArgumentList @('overlay', '--seconds', '1', '--kind', 'saved', '--title', 'Test CI', '--detail', 'Nakladka dziala') `
+            -Wait -PassThru
+          $code = $proc.ExitCode
+          Write-Host "kod wyjscia nakladki: $code"
+          if (Test-Path $log) {
+            (Get-Content $log | Select-Object -Skip $before) | ForEach-Object {
+              if ($_ -match 'overlay') { Write-Host $_; $_ | Out-File -Append build-desktop.log }
+            }
+          }
+          if ($code -ne 0) {
+            "BLAD: nakladka zakonczyla sie kodem $code" | Tee-Object -FilePath build-desktop.log -Append
+            exit 1
+          }
+
       - name: Sprawdzenie aktualizacji (bez okna)
         shell: pwsh
         run: |

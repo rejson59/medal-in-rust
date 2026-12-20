@@ -3,6 +3,33 @@
 Wersjonowanie: `MAJOR.MINOR.PATCH` — każda wersja to gotowe binarki w
 [Releases](https://github.com/rejson59/medal-in-rust/releases) z `SHA256SUMS.txt`.
 
+## [1.6.0] — 2026-12-19
+
+**Nowe**
+
+- **Nakładka nad grą (overlay)**: po zapisie klipu i przy starcie/stopie bufora
+  nad grą pojawia się karta potwierdzenia. Osobny wątek, okno warstwowe
+  (`WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW`),
+  więc gra nie traci fokusu, a kliknięcia przechodzą na wierzch. Animacja
+  wejścia/wyjścia 16 ms/klatkę, kolejka 5 powiadomień, pozycja i czas
+  w `[overlay]` (`enabled`, `seconds`, `corner`). Podgląd: `medal overlay`.
+- **Udostępnianie klipów linkiem**: przycisk „Link” przy klipie (i `medal share`)
+  wysyła nagranie do **Supabase Storage** strumieniem przez WinHTTP (512 KiB
+  na kawałek — bez ładowania całego pliku do pamięci), kopiuje publiczny adres
+  do schowka i dopisuje go do metadanych klipu (`share_url`, `shared_at`).
+  Konfiguracja w `[share]`: `upload_url`, `upload_key`, `upload_bucket`,
+  `upload_public`. Błędy po polsku z podpowiedzią (401/403/404/413, brak sieci).
+- `medal overlay` — pokazuje powiadomienie nakładki bez gry (test ręczny i krok
+  weryfikacyjny w CI), `medal share [klip|latest] [--json]`.
+- `medal.toml`: sekcje `[overlay]` i pola `share.upload_*`; `config.example.toml`
+  opisuje je po polsku.
+
+**Poprawki**
+
+- Zapis klipu pokazuje teraz wynik od razu na ekranie (sukces i błąd),
+  zamiast tylko w logu.
+- `medal desktop` uruchamia okno z katalogu `exe` (nie z CWD).
+
 ## [1.5.0] — 2026-12-19
 
 **Nowe**

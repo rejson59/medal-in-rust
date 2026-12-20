@@ -196,6 +196,24 @@ pub struct Config {
     /// Name clips after the foreground window (the game) when no title is given.
     pub game_detect: bool,
 
+    // --- udostępnianie klipów (Supabase Storage / S3-kompatybilne) ----------
+    /// Bazowy adres projektu, np. `https://abc.supabase.co`.
+    pub upload_url: String,
+    /// Klucz API (`anon` lub `service_role`) z prawem zapisu do bucketa.
+    pub upload_key: String,
+    /// Nazwa bucketa w Storage (domyślnie `klipsy`).
+    pub upload_bucket: String,
+    /// Czy bucket jest publiczny (link działa bez logowania).
+    pub upload_public: bool,
+
+    // --- overlay (powiadomienia nad grą) -----------------------------------
+    /// Rysuj powiadomienia nakładki nad grą ("klip zapisany", stan bufora).
+    pub overlay_enabled: bool,
+    /// Jak długo powiadomienie zostaje na ekranie, w sekundach.
+    pub overlay_seconds: f32,
+    /// Róg ekranu: `bottom-left`, `bottom-right`, `top-left`, `top-right`.
+    pub overlay_corner: String,
+
     // --- interaction -------------------------------------------------------
     /// `F8`-`F12`, `F1`..`F12` supported out of the box.
     pub hotkey: String,
@@ -258,6 +276,13 @@ impl Default for Config {
             notify: true,
             open_after_save: false,
             game_detect: true,
+            upload_url: String::new(),
+            upload_key: String::new(),
+            upload_bucket: String::from("klipsy"),
+            upload_public: true,
+            overlay_enabled: cfg!(windows),
+            overlay_seconds: 4.0,
+            overlay_corner: String::from("bottom-left"),
             hotkey: String::from("F8"),
             hotkey_linux_code: 66,
             hotkey_device: String::from("/dev/input/event0"),
@@ -457,6 +482,34 @@ impl Config {
             }
             "share.game_detect" => {
                 self.game_detect = parse_bool(value).ok_or("oczekiwano true/false")?;
+                return Ok(());
+            }
+            "share.upload_url" | "share.upload" => {
+                self.upload_url = unquote(value);
+                return Ok(());
+            }
+            "share.upload_key" | "share.upload_apikey" => {
+                self.upload_key = unquote(value);
+                return Ok(());
+            }
+            "share.upload_bucket" | "share.bucket" => {
+                self.upload_bucket = unquote(value);
+                return Ok(());
+            }
+            "share.upload_public" => {
+                self.upload_public = parse_bool(value).ok_or("oczekiwano true/false")?;
+                return Ok(());
+            }
+            "overlay.enabled" | "overlay.on" => {
+                self.overlay_enabled = parse_bool(value).ok_or("oczekiwano true/false")?;
+                return Ok(());
+            }
+            "overlay.seconds" | "overlay.time" => {
+                self.overlay_seconds = parse_f32(value).ok_or("oczekiwano liczby")?;
+                return Ok(());
+            }
+            "overlay.corner" | "overlay.position" => {
+                self.overlay_corner = unquote(value);
                 return Ok(());
             }
             "share.mic_device" => {
@@ -701,6 +754,14 @@ impl Config {
         let _ = writeln!(s, "game_detect = {}", self.game_detect);
         let _ = writeln!(s, "hook = \"{}\"", self.share_hook);
         let _ = writeln!(s, "webhook = \"{}\"", self.share_webhook);
+        let _ = writeln!(s, "upload_url = \"{}\"", self.upload_url);
+        let _ = writeln!(s, "upload_key = \"{}\"", self.upload_key);
+        let _ = writeln!(s, "upload_bucket = \"{}\"", self.upload_bucket);
+        let _ = writeln!(s, "upload_public = {}", self.upload_public);
+        s.push_str("\n[overlay]\n");
+        let _ = writeln!(s, "enabled = {}", self.overlay_enabled);
+        let _ = writeln!(s, "seconds = {:.1}", self.overlay_seconds);
+        let _ = writeln!(s, "corner = \"{}\"", self.overlay_corner);
         s.push_str("\n[hotkey]\n");
         let _ = writeln!(s, "key = \"{}\"", self.hotkey);
         let _ = writeln!(s, "linux_code = {}", self.hotkey_linux_code);

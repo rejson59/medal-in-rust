@@ -8,6 +8,8 @@ pub mod app;
 #[cfg(windows)]
 pub mod draw;
 #[cfg(windows)]
+pub mod overlay;
+#[cfg(windows)]
 pub mod pages;
 #[cfg(windows)]
 pub mod settings;

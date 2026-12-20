@@ -72,6 +72,8 @@ pub const SW_RESTORE: i32 = 9;
 pub const SW_SHOWNORMAL: i32 = 1;
 pub const SW_SHOWMINIMIZED: i32 = 2;
 pub const SW_SHOWMINNOACTIVE: i32 = 7;
+/// Pokazanie okna bez odbierania fokusu grze (nakładka).
+pub const SW_SHOWNOACTIVATE: i32 = 4;
 
 pub const WS_OVERLAPPEDWINDOW: u32 = 0x00CF0000;
 pub const WS_POPUP: u32 = 0x8000_0000;
@@ -83,6 +85,18 @@ pub const WS_MAXIMIZEBOX: u32 = 0x0001_0000;
 pub const WS_THICKFRAME: u32 = 0x0004_0000;
 pub const WS_CAPTION: u32 = 0x00C0_0000;
 pub const WS_EX_APPWINDOW: u32 = 0x0004_0000;
+pub const WS_EX_TOPMOST: u32 = 0x0000_0008;
+pub const WS_EX_TRANSPARENT: u32 = 0x0000_0020;
+pub const WS_EX_TOOLWINDOW: u32 = 0x0000_0080;
+pub const WS_EX_LAYERED: u32 = 0x0008_0000;
+pub const WS_EX_NOACTIVATE: u32 = 0x0800_0000;
+
+/// `LWA_ALPHA` dla `SetLayeredWindowAttributes`.
+pub const LWA_ALPHA: u32 = 0x0000_0002;
+/// `SPI_GETWORKAREA` — obszar pulpitu bez paska zadań.
+pub const SPI_GETWORKAREA: u32 = 0x0030;
+/// `HTTRANSPARENT` — kliknięcia przechodzą przez okno nakładki.
+pub const HTTRANSPARENT: u32 = 0xFFFF_FFFF;
 
 pub const CS_HREDRAW: u32 = 0x0002;
 pub const CS_VREDRAW: u32 = 0x0001;
@@ -435,6 +449,13 @@ extern "system" {
     pub fn GetMonitorInfoW(monitor: Hmonitor, info: *mut MonitorInfo) -> Bool;
     pub fn SystemParametersInfoW(action: u32, param: u32, data: *mut c_void, flags: u32) -> Bool;
     pub fn MessageBoxW(hwnd: Hwnd, text: *const u16, caption: *const u16, kind: u32) -> i32;
+    pub fn SetLayeredWindowAttributes(
+        hwnd: Hwnd,
+        key: Colorref,
+        alpha: u8,
+        flags: u32,
+    ) -> Bool;
+    pub fn SetWindowRgn(hwnd: Hwnd, region: *mut c_void, redraw: Bool) -> i32;
     pub fn GetClassNameW(hwnd: Hwnd, buffer: *mut u16, max: i32) -> i32;
     pub fn SetTimer(hwnd: Hwnd, id: usize, millis: u32, callback: *const c_void) -> usize;
     pub fn KillTimer(hwnd: Hwnd, id: usize) -> Bool;
@@ -530,6 +551,14 @@ extern "system" {
     pub fn Polygon(hdc: Hdc, points: *const Point, count: i32) -> Bool;
     pub fn Ellipse(hdc: Hdc, left: i32, top: i32, right: i32, bottom: i32) -> Bool;
     pub fn SetStretchBltMode(hdc: Hdc, mode: i32) -> i32;
+    pub fn CreateRoundRectRgn(
+        left: i32,
+        top: i32,
+        right: i32,
+        bottom: i32,
+        width: i32,
+        height: i32,
+    ) -> *mut c_void;
 }
 
 #[link(name = "shell32")]
@@ -589,6 +618,15 @@ pub const LOGPIXELSX: i32 = 88;
 pub const NULL_BRUSH: i32 = 5;
 pub const NULL_PEN: i32 = 8;
 pub const FW_LIGHT: i32 = 300;
+
+/// Kod ostatniego błędu Win32 (diagnostyka w logu).
+pub fn last_error() -> u32 {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetLastError() -> u32;
+    }
+    unsafe { GetLastError() }
+}
 
 pub fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(std::iter::once(0)).collect()

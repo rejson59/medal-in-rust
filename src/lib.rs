@@ -4,7 +4,7 @@
 //!
 //! * `medal` (CLI, `src/main.rs`) — bufor, zapis, diagnostyka, TUI,
 //! * `medal-desktop` (`src/bin/medal-desktop.rs`) — natywne okno Win32,
-//!   zasobnik, ustawienia, aktualizacje,
+//!   zasobnik, ustawienia, aktualizacje, edytor klipów,
 //! * testy integracyjne i `selftest`, które nie potrzebują gry.
 //!
 //! Zasada projektowa: żadnych zależności z crates.io. Win32, GDI i WinHTTP są
@@ -24,6 +24,7 @@ pub mod ipc;
 pub mod logging;
 pub mod mp4;
 pub mod notify;
+pub mod overlay;
 pub mod paths;
 pub mod progress;
 pub mod report;
@@ -38,3 +39,4 @@ pub mod tray;
 pub mod tui;
 pub mod ui;
 pub mod update;
+pub mod upload;

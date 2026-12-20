@@ -41,7 +41,7 @@ Program szuka `medal.exe` obok siebie (a potem w `PATH`), nigdy „w katalogu bi
 | Pasek tytułu | Ikona + nazwa, przeciąganie, dwuklik = maksymalizacja, Aero Snap do krawędzi, własne przyciski minimalizuj/maksymalizuj/zamknij. |
 | Sidebar | Nawigacja ikonami: Start, Klipy, Ustawienia, Aktualizacje, Dziennik. Stan bufora i przełącznik motywu na dole. |
 | Start | Stan bufora (pamięć, długość, fps, bitrate), kafelki statystyk, akcje: uruchom/zatrzymaj bufor, zapisz klip, odśwież, folder klipów, dziennik. Lista ostatnich klipów z przyciskiem „Otwórz”. |
-| Klipy | Lista plików: nazwa, data, długość, rozmiar, gra; „Otwórz” i „Folder”. Pusta lista ma czytelny stan pusty. |
+| Klipy | Lista plików: nazwa, data, długość, rozmiar, gra; „Otwórz”, „Link” (wyślij do chmury i skopiuj link) i „Folder”. Pusta lista ma czytelny stan pusty. |
 | Ustawienia | Motyw (systemowy/ciemny/jasny), minimalizacja i zamknięcie do zasobnika, start zminimalizowany, automatyczne aktualizacje, ścieżki do pliku ustawień, logu i katalogu danych (przyciski „Otwórz”). |
 | Aktualizacje | Wersja, źródło, „Sprawdź aktualizacje”, changelog nowej wersji, pobieranie z paskiem postępu, „Zainstaluj i zamknij”. |
 | Dziennik | Ostatnie wpisy logu (mono, kolory poziomów), przyciski: odśwież, otwórz plik, folder logów, archiwizuj. |
@@ -81,6 +81,64 @@ Program szuka `medal.exe` obok siebie (a potem w `PATH`), nigdy „w katalogu bi
 
 Skróty nie przechwytują pisania: nie ma pól tekstowych, a wszystkie kombinacje
 wymagają `Ctrl` lub klawisza funkcyjnego.
+
+## Nakładka nad grą (overlay)
+
+Po zapisie klipu (i przy starcie/stopie bufora) nad grą pojawia się karta
+z potwierdzeniem — bez alt-tabu, bez zabierania fokusu.
+
+| Cecha | Jak to działa |
+|---|---|
+| Okno | Warstwowe (`WS_EX_LAYERED`), zawsze na wierzchu, `WS_EX_TOOLWINDOW` (brak na pasku zadań) |
+| Fokus | `WS_EX_NOACTIVATE` + `SW_SHOWNOACTIVATE` — gra dalej ma klawiaturę i mysz |
+| Kliknięcia | `WS_EX_TRANSPARENT` + `WM_NCHITTEST → -1` — kliknięcia przechodzą do gry |
+| Animacja | Wejście ~150 ms, wyjście ~200 ms, 16 ms na klatkę |
+| Wygląd | Ciemna karta 376×92 px, pionowy akcent, kolor kropki zależny od zdarzenia, DPI-aware |
+| Pozycja | Róg z `[overlay] corner` w `medal.toml`, obszar roboczy monitora gry (bez paska zadań) |
+| Kolejka | Do 5 powiadomień, rysowane po kolei (szybkie `F8` nic nie gubi) |
+
+```toml
+[overlay]
+enabled = true
+seconds = 4.0
+corner = "bottom-left"   # top-left | top-right | bottom-right
+```
+
+Podgląd bez gry (i test w CI, że okno naprawdę powstaje):
+
+```powershell
+medal overlay --kind saved --title "Test" --detail "Tak wygląda powiadomienie" --seconds 3
+medal overlay --kind error --corner top-right
+```
+
+## Udostępnianie klipów (link)
+
+„Link” przy klipie (albo `medal share`) wysyła nagranie do **Supabase Storage**
+i wkleja gotowy adres do schowka. Plik leci strumieniem przez WinHTTP
+(kawałki 512 KiB), więc 200 MB klip nie zjada pamięci i nie zamraża okna.
+
+```toml
+[share]
+upload_url = "https://twojprojekt.supabase.co"
+upload_key = "eyJ..."          # klucz anon/service_role
+upload_bucket = "klipsy"       # bucket publiczny = link działa bez logowania
+upload_public = true
+```
+
+```powershell
+medal share                 # ostatni klip
+medal share 2               # drugi z listy `medal clips`
+medal share --json          # {"url": ..., "object": ..., "bytes": ...}
+```
+
+* Wysyłka: `POST {url}/storage/v1/object/{bucket}/{klipsy/RRRR-MM-DD/…mp4}`,
+  nagłówki `Authorization: Bearer <klucz>`, `apikey`, `x-upsert: true`.
+* Link: `{url}/storage/v1/object/public/{bucket}/…` (bucket publiczny)
+  albo adres API przy `upload_public = false`.
+* Adres jest dopisywany do metadanych klipu (`share_url`, `shared_at`),
+  więc przetrwa restart aplikacji.
+* Błędy są konkretne: brak sieci, zły klucz (401/403), brak bucketa (404),
+  za duży plik (413), odrzucony plik (400) — po polsku, z podpowiedzią.
 
 ## Pliki i ustawienia
 
@@ -160,9 +218,10 @@ błąd). Job `desktop UI (Windows)` w CI robi dodatkowo:
 3. `--selftest-ui` + walidacja raportu (wszystkie 5 stron),
 4. brak wpisów `ERROR` w logu,
 5. start okna (`--start-hidden`), 4 s życia, brak crasha, zamknięcie,
-6. `--update-check` z raportem,
-7. zbudowanie instalatora NSIS (jeśli obraz ma `makensis`),
-8. artefakt `medal-windows-desktop.zip` (+ instalator, jeśli powstał).
+6. `medal overlay --seconds 1` — warstwowe okno nakładki powstaje i znika,
+7. `--update-check` z raportem (prawdziwe API GitHuba),
+8. zbudowanie instalatora NSIS (`NSIS` doinstalowywany przez chocolatey),
+9. artefakt `medal-windows-desktop.zip` + `medal-desktop-setup.exe`.
 
 ## Budowanie ze źródeł
 

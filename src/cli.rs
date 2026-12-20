@@ -9,6 +9,10 @@ pub struct Args {
     pub port: Option<u16>,
     pub seconds: Option<f64>,
     pub title: Option<String>,
+    /// Rodzaj powiadomienia nakładki (`saved`, `started`, `error`, `info`).
+    pub kind: Option<String>,
+    /// Druga linia powiadomienia nakładki.
+    pub detail: Option<String>,
     pub encoder: Option<String>,
     pub backend: Option<String>,
     pub fps: Option<u32>,
@@ -21,6 +25,8 @@ pub struct Args {
     pub audio: Option<String>,
     pub no_audio: bool,
     pub from: Option<f64>,
+    /// Róg ekranu dla nakładki (`--corner`).
+    pub corner: Option<String>,
     pub to: Option<f64>,
     pub json: bool,
     pub force: bool,
@@ -46,6 +52,8 @@ impl Args {
             port: None,
             seconds: None,
             title: None,
+            kind: None,
+            detail: None,
             encoder: None,
             backend: None,
             fps: None,
@@ -58,6 +66,7 @@ impl Args {
             audio: None,
             no_audio: false,
             from: None,
+            corner: None,
             to: None,
             json: false,
             force: false,
@@ -175,6 +184,9 @@ pub fn parse(argv: &[String]) -> Result<Args, String> {
                 out.seconds = value_of(inline, argv, &mut idx).and_then(|v| parse_f64(&v))
             }
             "title" | "t" => out.title = value_of(inline, argv, &mut idx),
+            "kind" | "typ" => out.kind = value_of(inline, argv, &mut idx),
+            "detail" | "opis" => out.detail = value_of(inline, argv, &mut idx),
+            "corner" | "rog" => out.corner = value_of(inline, argv, &mut idx),
             "encoder" | "e" => out.encoder = value_of(inline, argv, &mut idx),
             "backend" | "capture" => out.backend = value_of(inline, argv, &mut idx),
             "fps" => out.fps = value_of(inline, argv, &mut idx).and_then(|v| parse_u32(&v)),

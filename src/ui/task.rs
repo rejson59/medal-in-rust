@@ -102,6 +102,8 @@ pub enum Event {
     Downloaded(Result<(PathBuf, Release), UpdateError>),
     Logs(Vec<String>, Option<String>),
     Toast(String, ToastKind),
+    /// Klip wysłany do chmury — link gotowy do wklejenia.
+    Shared(String),
 }
 
 pub struct Bus {
@@ -521,6 +523,84 @@ pub fn run_installer(path: &Path) -> Result<(), String> {
         .spawn()
         .map(|_| ())
         .map_err(|error| format!("nie można uruchomić instalatora: {error}"))
+}
+
+/// Wysyła klip do Storage (Supabase) w tle; wynik wraca jako [`Event::Shared`].
+pub fn share_clip(bus: &Arc<Bus>, path: PathBuf) {
+    let bus = Arc::clone(bus);
+    spawn(move || {
+        let (_, loaded) = load_config();
+        let cfg = match loaded {
+            Ok(cfg) => cfg,
+            Err(error) => {
+                bus.post(Event::Toast(error, ToastKind::Error));
+                return;
+            }
+        };
+        if !crate::upload::configured(&cfg) {
+            bus.post(Event::Toast(crate::upload::missing_help(), ToastKind::Error));
+            return;
+        }
+        bus.post(Event::Toast(
+            String::from("Wysyłam klip do chmury…"),
+            ToastKind::Info,
+        ));
+        let mut last = 0u64;
+        let mut progress = |done: u64, total: u64| {
+            let percent = if total > 0 { done * 100 / total } else { 100 };
+            if percent >= last.saturating_add(5) || done >= total {
+                last = percent;
+                bus.post(Event::Progress {
+                    done,
+                    total: Some(total),
+                });
+            }
+        };
+        match crate::upload::upload(&cfg, &path, &mut progress) {
+            Ok(shared) => {
+                if let Err(error) = crate::upload::remember_link(&path, &shared) {
+                    crate::logging::log_warn("share", &error);
+                }
+                bus.post(Event::Shared(shared.url));
+            }
+            Err(error) => bus.post(Event::Toast(error, ToastKind::Error)),
+        }
+    });
+}
+
+/// Przycina klip w tle (`medal trim` bez uruchamiania procesu — wprost z biblioteki).
+pub fn trim_clip(bus: &Arc<Bus>, path: PathBuf, from: f64, to: f64, title: String) {
+    let bus = Arc::clone(bus);
+    spawn(move || {
+        let (_, loaded) = load_config();
+        let cfg = loaded.unwrap_or_default();
+        let ffmpeg = match crate::ffmpeg::Ffmpeg::detect(&cfg) {
+            Ok(ffmpeg) => ffmpeg,
+            Err(error) => {
+                bus.post(Event::Toast(error, ToastKind::Error));
+                return;
+            }
+        };
+        let end = if to > from { Some(to) } else { None };
+        let title = if title.trim().is_empty() {
+            None
+        } else {
+            Some(title.trim())
+        };
+        match crate::share::trim(&ffmpeg, &path, from, end, title) {
+            Ok(out) => {
+                let bytes = out.metadata().map(|meta| meta.len()).unwrap_or_default();
+                bus.post(Event::Saved(Ok(SavedClip {
+                    path: out,
+                    seconds: end.map(|to| to - from).unwrap_or(0.0),
+                    bytes,
+                    elapsed_ms: 0,
+                    title: String::from("przycięty klip"),
+                })));
+            }
+            Err(error) => bus.post(Event::Toast(error, ToastKind::Error)),
+        }
+    });
 }
 
 pub fn refresh_logs(bus: &Arc<Bus>) {

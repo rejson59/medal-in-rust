@@ -145,6 +145,8 @@ pub enum Action {
     OpenClipsFolder,
     OpenClip(usize),
     RevealClip(usize),
+    /// Wyślij klip do chmury i skopiuj link do schowka.
+    ShareClip(usize),
     RefreshLogs,
     ClearLogs,
     OpenEngineLog,
@@ -231,6 +233,8 @@ pub struct App {
     pub update: UpdateUi,
     pub update_checked: Option<String>,
     pub toast: Option<Toast>,
+    /// Ostatni link do udostępnienia (widoczny w Ustawieniach i Klipach).
+    pub last_link: Option<String>,
     pub tray: Tray,
     pub anim_enabled: bool,
     pub animating: bool,
@@ -308,6 +312,7 @@ impl App {
             update: UpdateUi::Idle,
             update_checked: None,
             toast: None,
+            last_link: None,
             tray: Tray::new(),
             anim_enabled: win32::system_allows_animations(),
             animating: false,
@@ -692,6 +697,16 @@ impl App {
                     win32::open_path(&dir);
                 }
             }
+            Action::ShareClip(index) => {
+                if let Some(clip) = self.snapshot.clips.get(index) {
+                    let path = clip.path.clone();
+                    task::share_clip(&self.bus, path);
+                    self.set_toast(
+                        "Wysyłam klip do chmury — link pojawi się w schowku.",
+                        ToastKind::Info,
+                    );
+                }
+            }
             Action::RefreshLogs => {
                 task::refresh_logs(&self.bus);
                 self.set_toast("Odświeżam dziennik…", ToastKind::Info);
@@ -785,6 +800,21 @@ impl App {
                 task::refresh(&self.bus);
             }
             Event::Saved(Err(error)) => self.set_toast(error, ToastKind::Error),
+            Event::Shared(url) => {
+                let copied = if self.hwnd.is_null() {
+                    false
+                } else {
+                    win32::set_clipboard_text(self.hwnd, &url)
+                };
+                self.last_link = Some(url.clone());
+                let text = if copied {
+                    format!("Link w schowku: {}", url)
+                } else {
+                    format!("Klip w chmurze: {}", url)
+                };
+                self.set_toast(text, ToastKind::Success);
+                task::refresh(&self.bus);
+            }
             Event::Control(Ok(message)) => {
                 self.set_toast(message, ToastKind::Success);
                 task::refresh(&self.bus);

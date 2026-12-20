@@ -47,6 +47,19 @@ pub struct SaveResult {
 /// Snapshot the ring and write a clip. The ring lock is held only for pointer
 /// clones, never during the disk write, so capture never stutters.
 pub fn perform_save(shared: &Shared, seconds: f64, title: &str) -> Result<SaveResult, String> {
+    let result = perform_save_quiet(shared, seconds, title);
+    match &result {
+        Ok(saved) => crate::overlay::notify_saved(&saved.title, None, saved.seconds),
+        Err(error) => {
+            let short: String = error.chars().take(90).collect();
+            crate::overlay::notify_error(&short);
+        }
+    }
+    result
+}
+
+/// Zapis bez powiadomienia na ekranie (nakładka jest wołana przez [`perform_save`]).
+fn perform_save_quiet(shared: &Shared, seconds: f64, title: &str) -> Result<SaveResult, String> {
     let _guard = shared
         .save_lock
         .lock()
@@ -494,6 +507,7 @@ pub fn run(cfg: Config) -> i32 {
     };
     println!("[medal] {}", ff.version);
     println!("[medal] klipy: {}", cfg.output_dir.display());
+    crate::overlay::configure(cfg.overlay_enabled, &cfg.overlay_corner, cfg.overlay_seconds);
 
     let stats = Arc::new(Stats::new());
     let shared = Arc::new(Shared {
@@ -591,6 +605,7 @@ pub fn run(cfg: Config) -> i32 {
         };
         shared.running.store(true, Ordering::SeqCst);
         stats.set_pipeline(&plan.summary);
+        crate::overlay::notify_started(cfg.buffer_seconds);
         if let Ok(mut slot) = shared.pipeline.lock() {
             slot.clear();
             slot.push_str(&plan.summary);
@@ -731,6 +746,7 @@ pub fn run(cfg: Config) -> i32 {
         }
     }
 
+    crate::overlay::notify_stopped();
     println!("{}", stats.report());
     exit_code
 }

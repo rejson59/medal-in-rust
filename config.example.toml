@@ -55,6 +55,21 @@ hook = ""                # polecenie po zapisie; placeholdery:
                          # przykład: "notify-send 'klip gotowy' {file}"
 webhook = ""             # URL webhooka Discorda (upload klipu + miniatury przez curl)
 
+# Wysyłanie klipów do chmury i linki do wklejenia (`medal share`, przycisk „Link”).
+# Działa z Supabase Storage (plan darmowy wystarcza) albo dowolnym API zgodnym
+# z tym samym REST-em. Bucket ustaw jako publiczny, żeby link działał bez logowania.
+upload_url = ""           # np. "https://twojprojekt.supabase.co"
+upload_key = ""           # klucz anon/service_role z panelu Supabase
+upload_bucket = "klipsy"
+upload_public = true
+
+[overlay]
+# Powiadomienia nad grą („klip zapisany”, start/stop bufora) — okno warstwowe,
+# które nie zabiera fokusu grze i przepuszcza kliknięcia.
+enabled = true
+seconds = 4.0             # jak długo karta zostaje na ekranie
+corner = "bottom-left"    # bottom-left | bottom-right | top-left | top-right
+
 [profiles]
 # dopasowanie po fragmencie nazwy procesu (bez wielkości liter)
 # "cs2.exe"       = "fps=120 quality=18"

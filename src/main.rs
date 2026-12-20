@@ -35,6 +35,8 @@ POLECENIA:
   autostart      on|off|status — uruchamiaj bufor razem z systemem (--tray: z ikona)
   tray           ikona w zasobniku Windows: zapis klipu, start/stop, folder klipow
   desktop        uruchom aplikacje okienkowa medal-desktop (Windows: okno, zasobnik)
+  overlay        pokaz powiadomienie nakladki nad gra (test: --title --detail --seconds)
+  share          wyslij klip do chmury (Supabase Storage) i wypisz link do udostepnienia
   trim           przytnij klip bez ponownego kodowania
   rm / rename    usun / zmien nazwe klipu
   config         zapisz domyslny medal.toml
@@ -156,6 +158,8 @@ fn run(argv: &[String]) -> i32 {
         "autostart" => autostart_command(&args),
         "tray" | "ikona" | "tray-icon" => tray_command(&cfg, &args),
         "desktop" | "okno" | "gui" => desktop_command(),
+        "overlay" | "nakladka" | "powiadomienie" => overlay_command(&cfg, &args),
+        "share" | "udostepnij" | "link" => share_command(&cfg, &args),
         "selftest" | "test" => selftest::run(&cfg),
         "config" | "init" => write_default_config(&cfg, args.config.as_deref()),
         "version" => {
@@ -388,6 +392,107 @@ fn report_command(cfg: &Config, args: &cli::Args) -> i32 {
         .clone()
         .or_else(|| args.positional.first().map(std::path::PathBuf::from));
     report::run(cfg, destination, args.bench)
+}
+
+/// `medal share [klip|latest]` — wysyła klip do Storage i wypisuje link.
+fn share_command(cfg: &Config, args: &cli::Args) -> i32 {
+    let request = args
+        .positional
+        .first()
+        .map(|text| text.as_str())
+        .unwrap_or("latest");
+    let clip = match share::resolve_clip(cfg, request) {
+        Ok(path) => path,
+        Err(error) => {
+            eprintln!("[medal] {}", error);
+            return 2;
+        }
+    };
+    if !upload::configured(cfg) {
+        eprintln!("[medal] {}", upload::missing_help());
+        return 2;
+    }
+    println!(
+        "[medal] wysylam {} ({}) do {}",
+        clip.display(),
+        fsutil::human_bytes(std::fs::metadata(&clip).map(|m| m.len()).unwrap_or(0)),
+        cfg.upload_url.trim()
+    );
+    let mut last_percent = 0u64;
+    let mut progress = |done: u64, total: u64| {
+        let percent = if total > 0 { done * 100 / total } else { 100 };
+        if percent >= last_percent + 10 || done >= total {
+            println!("[medal] wyslano {}%", percent);
+            last_percent = percent;
+        }
+    };
+    match upload::upload(cfg, &clip, &mut progress) {
+        Ok(shared) => {
+            if let Err(error) = upload::remember_link(&clip, &shared) {
+                eprintln!("[medal] {}", error);
+            }
+            if args.json {
+                println!(
+                    "{{\"url\": \"{}\", \"object\": \"{}\", \"bytes\": {}}}",
+                    shared.url, shared.object, shared.bytes
+                );
+            } else {
+                println!("[medal] link: {}", shared.url);
+                overlay::notify(
+                    overlay::Kind::Saved,
+                    "Klip w chmurze",
+                    shared.url.clone(),
+                );
+            }
+            if args.force || args.open {
+                let _ = share::open_path(std::path::Path::new(&shared.url));
+            }
+            0
+        }
+        Err(error) => {
+            eprintln!("[medal] {}", error);
+            2
+        }
+    }
+}
+
+/// `medal overlay` — pokazuje powiadomienie nakładki i czeka, aż zniknie.
+///
+/// Służy do sprawdzenia wyglądu bez gry (`--kind saved` itd.) i jako test
+/// w CI, że warstwowe okno nakładki naprawdę powstaje na Windows.
+fn overlay_command(cfg: &Config, args: &cli::Args) -> i32 {
+    let kind = args
+        .kind
+        .as_deref()
+        .map(overlay::Kind::parse)
+        .unwrap_or(overlay::Kind::Info);
+    let title = args
+        .title
+        .clone()
+        .unwrap_or_else(|| String::from("Podgląd nakładki"));
+    let detail = args
+        .detail
+        .clone()
+        .unwrap_or_else(|| String::from("Tak wygląda powiadomienie nad grą"));
+    let seconds = args.seconds.unwrap_or(3.0).clamp(1.0, 15.0) as f32;
+    let corner = args
+        .corner
+        .clone()
+        .unwrap_or_else(|| cfg.overlay_corner.clone());
+    overlay::configure(true, &corner, seconds);
+    println!(
+        "[medal] nakladka: rog {}, {:.1}s, rodzaj {}",
+        corner,
+        seconds,
+        kind.as_str()
+    );
+    if overlay::show_and_wait(kind, &title, &detail, seconds) {
+        println!("[medal] nakladka pokazana i zamknieta");
+        0
+    } else {
+        eprintln!("[medal] nie udalo sie pokazac nakladki (brak sesji graficznej?)");
+        2
+    }
 }
 
 /// `medal desktop` — uruchamia aplikację okienkową leżącą obok CLI.
