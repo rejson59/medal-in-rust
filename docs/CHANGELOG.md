@@ -3,6 +3,36 @@
 Wersjonowanie: `MAJOR.MINOR.PATCH` — każda wersja to gotowe binarki w
 [Releases](https://github.com/rejson59/medal-in-rust/releases) z `SHA256SUMS.txt`.
 
+## [1.7.1] — 2026-12-19
+
+**Poprawki wydajności (lagi interfejsu)**
+
+- **Miniatury w rozmiarze karty**: dekodowanie JPEG od razu tworzy bitmapę
+  512×288 z kadrem „cover”. Wcześniej każda klatka skalowała pełnowymiarowy
+  zrzut (1920×1080) filtrem HALFTONE — dziesiątki milisekund na kartę.
+  Teraz rysowanie miniatury to jeden `BitBlt` z małego obrazu.
+- **Podwójne buforowanie**: cała klatka powstaje w bitmapie w pamięci i idzie
+  na ekran jednym `BitBlt`. Koniec migotania i widocznego „przerysowywania”
+  okna; bufor jest odtwarzany po zmianie rozmiaru i DPI, zwalniany przy wyjściu.
+- **Mniej klatek na sekundę bez powodu**: wygaszanie podświetleń kończy się
+  przy różnicy 0,02 (było 0,001) i ma ograniczony krok, więc animacja nie
+  trzyma timera 60 Hz dłużej, niż trzeba.
+- **Biblioteka** kopiuje listę klipów raz na klatkę (było dwa razy).
+
+**Diagnostyka**
+
+- Pomiar czasu klatki i licznik wolnych klatek (> 24 ms) oraz częstości
+  rysowania (> 40 kl./s) — wpisy w logu najwyżej raz na 5 s, a na stronie
+  Dziennik wskaźnik „klatka X ms · wolnych klatek: N”.
+- **Start bufora jest weryfikowany**: przez ~4 s aplikacja sprawdza `PING`,
+  a gdy silnik nie wstanie, pokazuje powód z końca `medal-engine.log`
+  (np. brak FFmpeg, zajęty enkoder, zły `medal.toml`) zamiast milczącego
+  „Bufor zatrzymany”.
+- Przycisk **„Log silnika”** na Start i w Dzienniku otwiera `medal-engine.log`.
+- `medal run` kończy się od razu, gdy bufor już odpowiada na porcie kontrolnym
+  (`--force` wymusza drugi). Wcześniej dwa bufory mogły kodować równolegle —
+  to realnie obciążało cały komputer i psuło stan w interfejsie.
+
 ## [1.7.0] — 2026-12-19
 
 **Nowe**
