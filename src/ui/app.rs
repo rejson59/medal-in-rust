@@ -206,8 +206,10 @@ pub enum Action {
     SubmitEdit,
     /// Wyczyść filtr biblioteki.
     ClearSearch,
-    /// Zainstaluj FFmpeg przez winget i zapisz ścieżkę.
+    /// Pobierz FFmpeg bezpośrednio z GitHuba i zapisz ścieżkę.
     FixFfmpeg,
+    /// Zainstaluj FFmpeg przez winget (alternatywa bez pobierania ZIP-a).
+    FixFfmpegWinget,
     /// Otwórz stronę pobierania FFmpeg (gdy winget nie pomoże).
     OpenFfmpegGuide,
     /// Ukryj kartę problemu (użytkownik wie, co robić).
@@ -805,12 +807,36 @@ impl App {
                     );
                     return;
                 }
+                // Brak FFmpeg: zamiast komunikatu „nie da się” naprawiamy to
+                // od razu — pobieramy FFmpeg i po instalacji startujemy bufor.
+                let missing_ffmpeg = self
+                    .problem
+                    .as_deref()
+                    .map(|text| text.contains("FFmpeg"))
+                    .unwrap_or(false)
+                    && crate::ffmpeg::discover().is_none();
+                if missing_ffmpeg {
+                    self.engine_starting = true;
+                    task::fetch_ffmpeg(&self.bus);
+                    self.set_toast(
+                        "Nie ma FFmpeg — pobieram go teraz (ok. 100 MB) i uruchomię bufor.",
+                        ToastKind::Info,
+                    );
+                    return;
+                }
                 self.engine_starting = true;
                 task::start_engine(&self.bus);
                 self.set_toast("Uruchamiam bufor powtórki…", ToastKind::Info);
                 self.invalidate();
             }
             Action::FixFfmpeg => {
+                task::fetch_ffmpeg(&self.bus);
+                self.set_toast(
+                    "Pobieram FFmpeg z GitHuba — to jednorazowe ok. 100 MB.",
+                    ToastKind::Info,
+                );
+            }
+            Action::FixFfmpegWinget => {
                 task::install_ffmpeg(&self.bus);
                 self.set_toast("Instaluję FFmpeg przez winget…", ToastKind::Info);
             }

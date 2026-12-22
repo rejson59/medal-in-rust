@@ -3,6 +3,25 @@
 Wersjonowanie: `MAJOR.MINOR.PATCH` — każda wersja to gotowe binarki w
 [Releases](https://github.com/rejson59/medal-in-rust/releases) z `SHA256SUMS.txt`.
 
+## [1.8.2] — 2026-12-19
+
+**Naprawy: FFmpeg instaluje się sam, jednym kliknięciem**
+
+- **„Pobierz FFmpeg”** na karcie problemu: aplikacja pobiera ZIP z FFmpeg
+  (GitHub Releases, build BtbN x86-64 GPL) przez WinHTTP, rozpakowuje go
+  wbudowanym w Windows PowerShell (`Expand-Archive`) do
+  `%LOCALAPPDATA%\medal\tools\ffmpeg`, zapisuje `ffmpeg_path` w `medal.toml`
+  i **od razu uruchamia bufor**. Zero `winget`, zero instalatorów.
+- Kliknięcie **„Uruchom bufor”** bez FFmpeg nie kończy się już komunikatem —
+  aplikacja sama pobiera FFmpeg (z postępem na karcie), a potem startuje.
+- **WinHTTP idzie za przekierowaniami** (`WINHTTP_OPTION_REDIRECT_POLICY`):
+  GitHub przekierowuje pliki wydań na CDN, co wcześniej mogło kończyć się
+  błędem pobrania (dotyczy też aktualizacji aplikacji).
+- `medal ffmpeg` — pokazuje, gdzie jest FFmpeg, a gdy go nie ma: adres ZIP-a
+  do pobrania. Przydatne w zgłoszeniach.
+- Test jednostkowy sprawdza wybór właściwego pliku ZIP (win64, GPL, nie
+  `shared`, nie ARM64).
+
 ## [1.8.1] — 2026-12-19
 
 **Naprawy: „nie chce się uruchomić” i brak informacji**

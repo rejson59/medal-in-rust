@@ -566,6 +566,54 @@ pub fn set_poster(bus: &Arc<Bus>, path: PathBuf, at: f64) {
     });
 }
 
+/// Pobiera FFmpeg bezpośrednio z GitHub (ZIP + PowerShell Expand-Archive),
+/// zapisuje ścieżkę w `medal.toml` i od razu uruchamia bufor.
+pub fn fetch_ffmpeg(bus: &Arc<Bus>) {
+    let bus = Arc::clone(bus);
+    spawn(move || {
+        bus.post(Event::Problem(Some(String::from(
+            "Pobieram FFmpeg z GitHuba (ok. 100 MB)…",
+        ))));
+        let mut last_report = 0u64;
+        let mut report = |done: u64, _total: Option<u64>| {
+            // Kartę problemu odświeżamy co ~8 MB, żeby nie zalewać kolejki.
+            let step = done / (8 * 1024 * 1024);
+            if step != last_report {
+                last_report = step;
+                bus.post(Event::Problem(Some(format!(
+                    "Pobieram FFmpeg z GitHuba… {} MB (ok. 100 MB całości)",
+                    step * 8
+                ))));
+            }
+        };
+        let result = crate::ffmpeg_fetch::download_and_install(&mut report);
+        match result {
+            Ok(path) => {
+                let text = path.display().to_string();
+                crate::logging::log_info("engine", &format!("pobrano FFmpeg: {text}"));
+                match edit_engine_config(|config| config.ffmpeg_path = text.clone()) {
+                    Ok(_) => {
+                        bus.post(Event::Problem(None));
+                        bus.post(Event::Control(Ok(format!(
+                            "FFmpeg gotowy ({text}) — uruchamiam bufor."
+                        ))));
+                        start_engine(&bus);
+                    }
+                    Err(error) => bus.post(Event::Problem(Some(format!(
+                        "FFmpeg pobrany, ale nie udało się zapisać konfiguracji: {error}"
+                    )))),
+                }
+            }
+            Err(error) => {
+                crate::logging::log_error("engine", &format!("pobranie FFmpeg: {error}"));
+                bus.post(Event::Problem(Some(format!(
+                    "Nie udało się pobrać FFmpeg: {error}. Możesz zainstalować ręcznie:                      ffmpeg.org/download.html i wpisać ścieżkę w Ustawieniach."
+                ))));
+            }
+        }
+    });
+}
+
 /// Instaluje FFmpeg przez `winget` (Windows 10/11 21H1+), a potem zapisuje
 /// znalezioną ścieżkę w `medal.toml`. Jeden klik zamiast szukania ręcznego.
 pub fn install_ffmpeg(bus: &Arc<Bus>) {

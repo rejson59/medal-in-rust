@@ -96,7 +96,7 @@ z akcją naprawy, nie tylko komunikatem:
 
 | Problem | Co robi aplikacja |
 | --- | --- |
-| Brak FFmpeg | karta z przyciskami „Zainstaluj FFmpeg” (winget), „Instrukcja”, „Ukryj”; przy starcie okna szuka też `ffmpeg.exe` w WinGet/scoop/choco/`C:\ffmpeg\bin` i zapisuje ścieżkę w `medal.toml` |
+| Brak FFmpeg | karta z przyciskami **„Pobierz FFmpeg”** (ZIP z GitHub + `Expand-Archive`, ~100 MB, jeden klik), „winget”, „Instrukcja”, „Ukryj”; pobrany plik ląduje w `%LOCALAPPDATA%\medal\tools\ffmpeg`, a ścieżka w `medal.toml`. Klik „Uruchom bufor” bez FFmpeg sam zaczyna pobieranie i po nim startuje. Przy starcie okna aplikacja szuka też `ffmpeg.exe` w WinGet/scoop/choco/`C:\ffmpeg\bin` |
 | Silnik padł przy starcie | start jest weryfikowany (PING), a karta pokazuje ostatnie linie `medal-engine.log` |
 | Kliknięto „Uruchom bufor” kilka razy | druga próba jest ignorowana, dopóki trwa pierwsza („Startuję…”) |
 

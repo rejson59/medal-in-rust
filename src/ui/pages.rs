@@ -720,7 +720,8 @@ impl App {
             for (label, action, kind) in [
                 ("Ukryj", Action::DismissProblem, super::widgets::ButtonKind::Ghost),
                 ("Instrukcja", Action::OpenFfmpegGuide, super::widgets::ButtonKind::Ghost),
-                ("Zainstaluj FFmpeg", Action::FixFfmpeg, super::widgets::ButtonKind::Primary),
+                ("winget", Action::FixFfmpegWinget, super::widgets::ButtonKind::Ghost),
+                ("Pobierz FFmpeg", Action::FixFfmpeg, super::widgets::ButtonKind::Primary),
             ] {
                 let width = p.text_width(self.fonts.body, label) + self.px(36);
                 let rect = Rect::new(

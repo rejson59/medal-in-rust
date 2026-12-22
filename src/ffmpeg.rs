@@ -536,6 +536,10 @@ fn common_locations(name: &str) -> Vec<PathBuf> {
 /// Szuka FFmpeg w typowych miejscach instalacji (bez zaglądania do `PATH`).
 /// Wynik zapisujemy w `medal.toml`, więc kolejne uruchomienia są natychmiastowe.
 pub fn discover() -> Option<PathBuf> {
+    // Najpierw własny katalog narzędzi — tam trafia FFmpeg pobrany z GitHuba.
+    if let Some(found) = crate::ffmpeg_fetch::installed() {
+        return Some(found);
+    }
     if let Some(found) = common_locations("ffmpeg").into_iter().next() {
         return Some(found);
     }

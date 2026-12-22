@@ -705,6 +705,10 @@ mod http {
     const FLAG_SECURE: u32 = 0x0080_0000;
     const QUERY_STATUS_CODE: u32 = 19;
     const QUERY_RAW_HEADERS: u32 = 22;
+    /// `WINHTTP_OPTION_REDIRECT_POLICY` — GitHub przekierowuje pliki wydań
+    /// na CDN, a WinHTTP domyślnie nie idzie za przekierowaniem.
+    const OPTION_REDIRECT_POLICY: u32 = 88;
+    const REDIRECT_POLICY_ALWAYS: u32 = 2;
 
     #[link(name = "winhttp")]
     extern "system" {
@@ -749,10 +753,24 @@ mod http {
         fn WinHttpCloseHandle(handle: Hinternet) -> i32;
         fn WinHttpSetTimeouts(session: Hinternet, resolve: i32, connect: i32, send: i32, receive: i32)
             -> i32;
+        fn WinHttpSetOption(handle: Hinternet, option: u32, buffer: *mut c_void, len: u32) -> i32;
     }
 
     fn wide(text: &str) -> Vec<u16> {
         text.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    /// Pozwala WinHTTP iść za przekierowaniami (GitHub → CDN).
+    fn allow_redirects(request: Hinternet) {
+        let mut policy = REDIRECT_POLICY_ALWAYS;
+        unsafe {
+            WinHttpSetOption(
+                request,
+                OPTION_REDIRECT_POLICY,
+                &mut policy as *mut u32 as *mut c_void,
+                std::mem::size_of::<u32>() as u32,
+            );
+        }
     }
 
     fn last_error() -> u32 {
@@ -912,6 +930,7 @@ mod http {
                     last_error()
                 )));
             }
+            allow_redirects(request);
             let headers = wide("User-Agent: medal-desktop\r\nAccept: application/json\r\nAccept-Encoding: identity\r\n");
             let sent = WinHttpSendRequest(
                 request,
@@ -1031,6 +1050,7 @@ mod http {
                 cleanup(ptr::null_mut());
                 return Err(UpdateError::Network(format!("WinHttpOpenRequest {:#x}", last_error())));
             }
+            allow_redirects(request);
             let headers = wide("User-Agent: medal-desktop\r\nAccept: application/octet-stream\r\nAccept-Encoding: identity\r\n");
             if WinHttpSendRequest(request, headers.as_ptr(), u32::MAX, ptr::null_mut(), 0, 0, 0) == 0 {
                 let error = last_error();

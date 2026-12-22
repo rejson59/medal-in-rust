@@ -17,6 +17,7 @@ pub mod bench;
 pub mod cli;
 pub mod config;
 pub mod ffmpeg;
+pub mod ffmpeg_fetch;
 pub mod fsutil;
 pub mod game;
 pub mod hotkey;

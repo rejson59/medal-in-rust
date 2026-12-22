@@ -38,6 +38,7 @@ POLECENIA:
   overlay        pokaz powiadomienie nakladki nad gra (test: --title --detail --seconds)
   share          wyslij klip do chmury (Supabase Storage) i wypisz link do udostepnienia
   trim           przytnij klip bez ponownego kodowania
+  ffmpeg         pokaz sciezke FFmpeg i adres zipa do pobrania (--force: zawsze)
   gif            eksportuj wycinek do GIF-a (paleta 256 kolorów)
   poster         ustaw klatkę okładki (miniatury) klipu
   rm / rename    usun / zmien nazwe klipu
@@ -154,6 +155,7 @@ fn run(argv: &[String]) -> i32 {
         "browse" | "tui" | "przegladaj" | "browser" => tui::browse(&cfg),
         "trim" | "cut" => trim_command(&cfg, &args),
         "gif" => gif_command(&cfg, &args),
+        "ffmpeg" | "pobierz-ffmpeg" => ffmpeg_command(&args),
         "poster" | "okladka" | "cover" => poster_command(&cfg, &args),
         "rm" | "remove" | "delete" => rm_command(&cfg, &args),
         "rename" | "mv" | "title" => rename_command(&cfg, &args),
@@ -652,6 +654,29 @@ fn trim_command(cfg: &Config, args: &cli::Args) -> i32 {
         }
         Err(e) => {
             eprintln!("medal: {}", e);
+            1
+        }
+    }
+}
+
+/// `medal ffmpeg` — gdzie jest FFmpeg i skąd go pobrać (diagnostyka wsparcia).
+fn ffmpeg_command(args: &cli::Args) -> i32 {
+    match ffmpeg::discover() {
+        Some(path) => {
+            println!("ffmpeg: {}", path.display());
+            if !args.force {
+                return 0;
+            }
+        }
+        None => println!("ffmpeg: nie znaleziono lokalnie"),
+    }
+    match ffmpeg_fetch::asset_url() {
+        Ok(url) => {
+            println!("pobierz: {url}");
+            0
+        }
+        Err(error) => {
+            eprintln!("medal: {error}");
             1
         }
     }
