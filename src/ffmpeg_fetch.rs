@@ -23,7 +23,7 @@ pub fn tools_dir() -> PathBuf {
 /// (wersje współdzielone wymagają DLL-i obok).
 #[cfg(windows)]
 pub fn asset_url() -> Result<String, String> {
-    let text = crate::update::get_text(RELEASES_API).map_err(|error| error.to_string())?;
+    let text = crate::update::get_text(RELEASES_API).map_err(|error| error.message())?;
     pick_asset(&text)
 }
 
@@ -80,7 +80,7 @@ pub fn download_and_install(
     std::fs::create_dir_all(&dir)
         .map_err(|error| format!("nie można utworzyć {}: {error}", dir.display()))?;
     let zip = dir.join("ffmpeg.zip");
-    crate::update::download(&url, &zip, progress).map_err(|error| error.to_string())?;
+    crate::update::download(&url, &zip, progress).map_err(|error| error.message())?;
 
     let unpacked = dir.join("ffmpeg");
     let _ = std::fs::remove_dir_all(&unpacked);
