@@ -3,6 +3,27 @@
 Wersjonowanie: `MAJOR.MINOR.PATCH` — każda wersja to gotowe binarki w
 [Releases](https://github.com/rejson59/medal-in-rust/releases) z `SHA256SUMS.txt`.
 
+## [1.9.0] — 2026-12-19
+
+**Interfejs zgodny z oryginalnym klientem Medal**
+
+Aplikacja nie jest już „własnym dashboardem” — powłoka, nazwy i przepływ pracy
+odpowiadają klientowi Medal na Windows:
+
+- **Pasek boczny**: `Start`, `Biblioteka`, `Albumy`, `Gry` (`Ctrl+1`..`Ctrl+4`),
+  a na dole — zajętość dysku przez klipy, **zębatka otwierająca Ustawienia**
+  i numer wersji (tak jak w oryginale).
+- **Start**: pasek nagrywania z nazwą gry z okna w fokusie albo napisem
+  **„Czekam na grę”**, plus przycisk zapisu klipu z aktualnym klawiszem.
+- **Albumy**: kolekcje liczone z metadanych — *Ostatnie 7 dni*, *Duże klipy*
+  (ponad 100 MB), *Długie klipy* (ponad minuta). Kliknięcie albumu zawęża
+  bibliotekę, aktywny album widać jako chip „Album: …” (klik = powrót do
+  wszystkich klipów). Pliki nie są kopiowane.
+- **Ustawienia** mają sekcje jak w Medal: **Nagrywanie**, **Aplikacja**,
+  **Aktualizacje**, **Dziennik** — zamiast trzech osobnych stron w pasku.
+- Biblioteka pokazuje liczbę klipów w wybranym albumie i dalej filtruje na żywo
+  po tytule, grze i nazwie pliku.
+
 ## [1.8.2] — 2026-12-19
 
 **Naprawy: FFmpeg instaluje się sam, jednym kliknięciem**
