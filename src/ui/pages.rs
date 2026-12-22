@@ -1041,6 +1041,7 @@ impl App {
                 true,
                 None,
             );
+            x += width + self.px(8);
         }
         // Szukanie: filtr po tytule, grze i nazwie pliku (na żywo).
         let count_w = self.px(110);
