@@ -78,7 +78,7 @@ Program szuka `medal.exe` obok siebie (a potem w `PATH`), nigdy „w katalogu bi
 
 | Skrót | Działanie |
 |---|---|
-| `Ctrl+1` … `Ctrl+5` | Start, Klipy, Ustawienia, Aktualizacje, Dziennik |
+| `Ctrl+1` … `Ctrl+4` | Start, Biblioteka, Albumy, Gry (Ustawienia: zębatka na dole paska) |
 | `F5`, `Ctrl+R` | odśwież stan (status, klipy, logi) |
 | `F8`, `Ctrl+S` | zapisz klip z bufora |
 | `Ctrl+U` | sprawdź aktualizacje (przechodzi na stronę Aktualizacje) |

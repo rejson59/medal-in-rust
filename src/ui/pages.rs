@@ -6,7 +6,7 @@
 
 #![allow(dead_code)]
 
-use super::app::{human_bytes, human_ms, Action, App, Icon, Page, UpdateUi};
+use super::app::{human_bytes, human_ms, Action, Album, App, Icon, Page, UpdateUi};
 use crate::share;
 use super::draw::Painter;
 use super::theme::{self, Mode};
@@ -83,7 +83,7 @@ impl App {
 
         let mut y = sidebar.top + self.px(18);
         let item_h = self.px(38);
-        let items: [Page; 6] = Page::nav();
+        let items: [Page; 4] = Page::nav();
         for page in items {
             let item = Rect::new(
                 sidebar.left + self.px(12),
@@ -96,8 +96,9 @@ impl App {
             y += item_h + self.px(4);
         }
 
-        // Dolny blok: stan bufora, motyw, wersja.
-        let footer_h = self.px(122);
+        // Dolny blok jak w Medal: zajętość dysku, zębatka (Ustawienia),
+        // stan bufora i numer wersji.
+        let footer_h = self.px(150);
         let footer = Rect::new(
             sidebar.left + self.px(12),
             sidebar.bottom - footer_h,
@@ -106,43 +107,74 @@ impl App {
         );
         p.hline(footer.top, footer.left, footer.right, palette.border);
 
-        let running = self.snapshot.running;
-        let dot_color = if running { palette.success } else { palette.text_muted };
-        p.dot(
-            Point {
-                x: footer.left + self.px(4),
-                y: footer.top + self.px(20),
-            },
-            self.px(4),
-            dot_color,
+        // Zajętość dysku przez klipy (Medal pokazuje to nad zębatką).
+        let (count, bytes) = (
+            self.snapshot.clips.len(),
+            self.snapshot
+                .clips
+                .iter()
+                .map(|clip| clip.bytes)
+                .sum::<u64>(),
         );
-        let state_text = if running {
-            "Bufor działa"
-        } else {
-            "Bufor zatrzymany"
-        };
         p.label(
             self.fonts.small,
-            state_text,
-            Rect::new(
-                footer.left + self.px(14),
-                footer.top + self.px(8),
-                footer.right,
-                footer.top + self.px(32),
-            ),
-            palette.text_soft,
+            &format!("Klipy: {} ({})", count, human_bytes(bytes)),
+            Rect::new(footer.left, footer.top + self.px(8), footer.right, footer.top + self.px(26)),
+            palette.text_muted,
         );
 
-        let theme_label = format!("Motyw: {}", self.settings.theme.label());
-        let theme_rect = Rect::new(
+        // Zębatka — otwiera Ustawienia (jak w oryginale, w lewym dolnym rogu).
+        let gear = Rect::new(
             footer.left,
-            footer.top + self.px(38),
+            footer.top + self.px(30),
             footer.right,
             footer.top + self.px(62),
         );
         self.button(
             p,
-            theme_rect,
+            gear,
+            "Ustawienia",
+            Action::Nav(Page::Settings),
+            if self.page == Page::Settings {
+                super::widgets::ButtonKind::Primary
+            } else {
+                super::widgets::ButtonKind::Ghost
+            },
+            true,
+            Some(Icon::Settings),
+        );
+
+        let running = self.snapshot.running;
+        let dot_color = if running { palette.success } else { palette.text_muted };
+        p.dot(
+            Point {
+                x: footer.left + self.px(4),
+                y: footer.top + self.px(78),
+            },
+            self.px(4),
+            dot_color,
+        );
+        p.label(
+            self.fonts.small,
+            if running { "Bufor działa" } else { "Bufor zatrzymany" },
+            Rect::new(
+                footer.left + self.px(14),
+                footer.top + self.px(68),
+                footer.right,
+                footer.top + self.px(90),
+            ),
+            palette.text_soft,
+        );
+
+        let theme_label = format!("Motyw: {}", self.settings.theme.label());
+        self.button(
+            p,
+            Rect::new(
+                footer.left,
+                footer.top + self.px(92),
+                footer.right,
+                footer.top + self.px(118),
+            ),
             &theme_label,
             Action::CycleTheme,
             super::widgets::ButtonKind::Ghost,
@@ -150,16 +182,10 @@ impl App {
             None,
         );
 
-        let hint = Rect::new(
-            footer.left,
-            footer.bottom - self.px(18),
-            footer.right,
-            footer.bottom,
-        );
         p.label(
             self.fonts.small,
             &format!("wersja {}", crate::update::CURRENT_VERSION),
-            hint,
+            Rect::new(footer.left, footer.bottom - self.px(16), footer.right, footer.bottom),
             palette.text_muted,
         );
     }
@@ -191,7 +217,7 @@ impl App {
             }
             None => {
                 let hint = if self.snapshot.running {
-                    "Bufor działa w tle. F8 zapisuje klip, F5 odświeża, Ctrl+1..5 zmienia stronę."
+                    "Bufor działa w tle. F8 zapisuje klip, F5 odświeża, Ctrl+1..4 zmienia stronę."
                 } else {
                     "Bufor jest wyłączony — uruchom go, żeby zapisywać klipy z ostatnich sekund."
                 };
@@ -232,6 +258,7 @@ impl App {
         match self.page {
             Page::Home => self.draw_home(p, body),
             Page::Clips => self.draw_clips(p, body),
+            Page::Albums => self.draw_albums(p, body),
             Page::Clip => self.draw_clip(p, body),
             Page::Games => self.draw_games(p, body),
             Page::Settings => self.draw_settings(p, body),
@@ -559,6 +586,56 @@ impl App {
 
     fn draw_home(&mut self, p: &mut Painter, area: Rect) {
         let palette = self.palette;
+        // Pasek nagrywania jak w Medal: po lewej gra (albo „Czekam na grę”),
+        // po prawej klawisz zapisu i stan bufora.
+        let bar_h = self.px(44);
+        let bar = Rect::new(area.left, area.top, area.right, area.top + bar_h);
+        self.card(p, bar);
+        let game = self
+            .snapshot
+            .game
+            .clone()
+            .unwrap_or_else(|| "Czekam na grę".to_string());
+        let waiting = self.snapshot.game.is_none();
+        p.dot(
+            Point {
+                x: bar.left + self.px(18),
+                y: bar.top + bar_h / 2,
+            },
+            self.px(4),
+            if waiting { palette.text_muted } else { palette.accent },
+        );
+        p.label(
+            self.fonts.body_strong,
+            &game,
+            Rect::new(
+                bar.left + self.px(30),
+                bar.top,
+                bar.right - self.px(260),
+                bar.top + bar_h,
+            ),
+            if waiting { palette.text_muted } else { palette.text },
+        );
+        let save_label = format!("Zapisz klip  {}", self.snapshot.hotkey);
+        let save_w = p.text_width(self.fonts.body, &save_label) + self.px(30);
+        let save_rect = Rect::new(
+            bar.right - save_w - self.px(12),
+            bar.top + self.px(7),
+            bar.right - self.px(12),
+            bar.bottom - self.px(7),
+        );
+        self.button(
+            p,
+            save_rect,
+            &save_label,
+            Action::Save,
+            super::widgets::ButtonKind::Primary,
+            self.snapshot.running,
+            None,
+        );
+
+        let mut area = area;
+        area.top = bar.bottom + self.px(14);
         let running = self.snapshot.running;
         let status_card = Rect::new(area.left, area.top, area.right, area.top + self.px(96));
         self.card(p, status_card);
@@ -865,6 +942,71 @@ impl App {
         }
     }
 
+    /// Strona „Albumy”: kolekcje liczone z metadanych klipów.
+    fn draw_albums(&mut self, p: &mut Painter, area: Rect) {
+        let palette = self.palette;
+        let albums = [Album::Recent, Album::Large, Album::Long];
+        let gap = self.px(16);
+        let cards = albums.len() as i32;
+        let card_w = ((area.right - area.left) - gap * (cards - 1)) / cards;
+        let card_h = self.px(112);
+        let mut x = area.left;
+        for album in albums {
+            let count = self
+                .snapshot
+                .clips
+                .iter()
+                .filter(|clip| album_matches(album, clip))
+                .count();
+            let rect = Rect::new(x, area.top, x + card_w, area.top + card_h);
+            self.card(p, rect);
+            p.label(
+                self.fonts.body_strong,
+                album.title(),
+                Rect::new(rect.left + self.px(16), rect.top + self.px(16), rect.right - self.px(16), rect.top + self.px(40)),
+                palette.text,
+            );
+            p.label(
+                self.fonts.small,
+                album.subtitle(),
+                Rect::new(rect.left + self.px(16), rect.top + self.px(42), rect.right - self.px(16), rect.top + self.px(66)),
+                palette.text_muted,
+            );
+            p.label(
+                self.fonts.subtitle,
+                &format!("{} klipów", count),
+                Rect::new(rect.left + self.px(16), rect.top + self.px(70), rect.right - self.px(16), rect.top + self.px(96)),
+                if count > 0 { palette.text_soft } else { palette.text_muted },
+            );
+            self.hit(
+                rect,
+                Action::OpenAlbum(album),
+                matches!(self.album, Some(active) if active == album),
+            );
+            x += card_w + gap;
+        }
+
+        let info = Rect::new(
+            area.left,
+            area.top + card_h + self.px(18),
+            area.right,
+            area.top + card_h + self.px(18) + self.px(76),
+        );
+        self.card(p, info);
+        p.label(
+            self.fonts.body,
+            "Albumy nie kopiują plików — to widoki na Twoją bibliotekę.",
+            Rect::new(info.left + self.px(16), info.top + self.px(14), info.right - self.px(16), info.top + self.px(36)),
+            palette.text_soft,
+        );
+        p.label(
+            self.fonts.small,
+            &format!("Wszystkie klipy: {}. Kliknij album, żeby zawęzić bibliotekę.", self.snapshot.clips.len()),
+            Rect::new(info.left + self.px(16), info.top + self.px(40), info.right - self.px(16), info.top + self.px(62)),
+            palette.text_muted,
+        );
+    }
+
     fn draw_clips(&mut self, p: &mut Painter, area: Rect) {
         let palette = self.palette;
         let toolbar_h = self.px(34);
@@ -885,6 +1027,20 @@ impl App {
                 Some(icon),
             );
             x += width + self.px(10);
+        }
+        if let Some(album) = self.album {
+            let label = format!("Album: {}", album.title());
+            let width = p.text_width(self.fonts.body, &label) + self.px(24);
+            let rect = Rect::new(x, area.top, x + width, area.top + toolbar_h);
+            self.button(
+                p,
+                rect,
+                &label,
+                Action::ClearAlbum,
+                super::widgets::ButtonKind::Ghost,
+                true,
+                None,
+            );
         }
         // Szukanie: filtr po tytule, grze i nazwie pliku (na żywo).
         let count_w = self.px(110);
@@ -958,8 +1114,17 @@ impl App {
         let thumb_h = ((card_w as f32) * 9.0 / 16.0).round() as i32;
         let card_h = thumb_h + self.px(52);
 
-        // Filtr biblioteki: tytuł, gra albo nazwa pliku (bez wielkości liter).
-        let all = self.snapshot.clips.clone();
+        // Filtr biblioteki: album (kolekcja), potem tytuł/gra/nazwa pliku.
+        let all: Vec<share::ClipEntry> = self
+            .snapshot
+            .clips
+            .iter()
+            .filter(|clip| match self.album {
+                Some(album) => album_matches(album, clip),
+                None => true,
+            })
+            .cloned()
+            .collect();
         let total_all = all.len();
         let (clips, origins): (Vec<share::ClipEntry>, Vec<usize>) = if filter.is_empty() {
             // Bez filtra wystarczy jedna kopia listy (było: dwie na każdą klatkę).
@@ -1377,35 +1542,54 @@ impl App {
         );
     }
 
+    /// Ustawienia z sekcjami jak w Medal: Nagrywanie / Aplikacja / Aktualizacje / Dziennik.
     fn draw_settings(&mut self, p: &mut Painter, area: Rect) {
+        let palette = self.palette;
+        let tab_h = self.px(34);
+        let mut x = area.left;
+        for (index, label) in ["Nagrywanie", "Aplikacja", "Aktualizacje", "Dziennik"]
+            .iter()
+            .enumerate()
+        {
+            let width = p.text_width(self.fonts.body, label) + self.px(34);
+            let rect = Rect::new(x, area.top, x + width, area.top + tab_h);
+            let active = self.settings_section == index;
+            self.button(
+                p,
+                rect,
+                label,
+                Action::SettingsSection(index),
+                if active {
+                    super::widgets::ButtonKind::Primary
+                } else {
+                    super::widgets::ButtonKind::Ghost
+                },
+                true,
+                None,
+            );
+            x += width + self.px(8);
+        }
+        let body = Rect::new(
+            area.left,
+            area.top + tab_h + self.px(16),
+            area.right,
+            area.bottom,
+        );
+        let _ = palette;
+        match self.settings_section {
+            1 => self.draw_settings_appearance(p, body),
+            2 => self.draw_updates(p, body),
+            3 => self.draw_logs(p, body),
+            _ => self.draw_settings_recording(p, body),
+        }
+    }
+
+    /// Ustawienia → Nagrywanie: silnik, klawisz, jakość, chmura.
+    fn draw_settings_recording(&mut self, p: &mut Painter, area: Rect) {
         let palette = self.palette;
         let mut y = area.top;
         let row_h = self.px(58);
-
-        // Motyw.
-        let theme_row = Rect::new(area.left, y, area.right, y + self.px(70));
-        self.card(p, theme_row);
-        self.row_text(
-            p,
-            Rect::new(theme_row.left + self.px(18), theme_row.top + self.px(10), theme_row.right - self.px(320), theme_row.bottom - self.px(8)),
-            "Motyw",
-            Some("Systemowy podąża za ustawieniem Windows; zmiana działa od razu."),
-            palette,
-        );
-        let segments = Rect::new(
-            theme_row.right - self.px(300),
-            theme_row.top + (self.px(70) - self.px(32)) / 2,
-            theme_row.right - self.px(18),
-            theme_row.top + (self.px(70) + self.px(32)) / 2,
-        );
-        let options = [
-            (Mode::System, "Systemowy"),
-            (Mode::Dark, "Ciemny"),
-            (Mode::Light, "Jasny"),
-        ];
-        self.segmented(p, segments, &options, self.settings.theme);
-        y += self.px(82);
-
+        let _ = palette;
         // Silnik i chmura: pola tekstowe edytowane w miejscu (Enter = zapis).
         let field_row_h = self.px(52);
         let engine_card = Rect::new(area.left, y, area.right, y + field_row_h * 4 + self.px(44));
@@ -1477,6 +1661,40 @@ impl App {
             row_y += field_row_h;
         }
         y = engine_card.bottom + self.px(12);
+
+        let _ = row_h;
+        let _ = y;
+    }
+
+    /// Ustawienia → Aplikacja: motyw, zachowanie okna, pliki i logi.
+    fn draw_settings_appearance(&mut self, p: &mut Painter, area: Rect) {
+        let palette = self.palette;
+        let mut y = area.top;
+        let row_h = self.px(58);
+        let _ = palette;
+        // Motyw.
+        let theme_row = Rect::new(area.left, y, area.right, y + self.px(70));
+        self.card(p, theme_row);
+        self.row_text(
+            p,
+            Rect::new(theme_row.left + self.px(18), theme_row.top + self.px(10), theme_row.right - self.px(320), theme_row.bottom - self.px(8)),
+            "Motyw",
+            Some("Systemowy podąża za ustawieniem Windows; zmiana działa od razu."),
+            palette,
+        );
+        let segments = Rect::new(
+            theme_row.right - self.px(300),
+            theme_row.top + (self.px(70) - self.px(32)) / 2,
+            theme_row.right - self.px(18),
+            theme_row.top + (self.px(70) + self.px(32)) / 2,
+        );
+        let options = [
+            (Mode::System, "Systemowy"),
+            (Mode::Dark, "Ciemny"),
+            (Mode::Light, "Jasny"),
+        ];
+        self.segmented(p, segments, &options, self.settings.theme);
+        y += self.px(82);
 
         // Przełączniki.
         let switches: [(&str, &str, bool, Action); 4] = [
@@ -1908,4 +2126,19 @@ impl App {
 /// Kolor tła karty w zależności od motywu (dla testów kontrastu).
 pub fn card_background(app: &App) -> u32 {
     theme::palette(app.settings.theme).surface
+}
+
+/// Czy klip należy do albumu (kolekcje liczone z metadanych, bez kopiowania).
+fn album_matches(album: Album, clip: &share::ClipEntry) -> bool {
+    match album {
+        Album::Recent => {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|delta| delta.as_secs())
+                .unwrap_or(0);
+            clip.order.saturating_add(7 * 86_400) >= now
+        }
+        Album::Large => clip.bytes >= 100 * 1024 * 1024,
+        Album::Long => clip.seconds > 60.0,
+    }
 }

@@ -448,6 +448,21 @@ impl App {
                 p.line_ex(x + w / 4, y + h - h / 6, x + w - w / 4, y + h - h / 6, color, thin);
                 p.line_ex(x + w - w / 4, y + h - h / 6, x + w - w / 4, roof_y - u, color, thin);
             }
+            Icon::Album => {
+                // Dwie zachodzące na siebie kartki — symbol albumu/kolekcji.
+                let card_w = (w * 3 / 5).max(5);
+                let card_h = (h * 3 / 5).max(5);
+                p.stroke(
+                    Rect::new(x + w - card_w, y, x + w, y + card_h),
+                    color,
+                    thin,
+                );
+                p.stroke(
+                    Rect::new(x, y + h - card_h, x + card_w, y + h),
+                    color,
+                    thin,
+                );
+            }
             Icon::Clips => {
                 let r = Rect::new(x + w / 8, y + h / 5, x + w - w / 8, y + h - h / 5);
                 p.stroke(r, color, thin);

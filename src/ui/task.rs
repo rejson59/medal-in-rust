@@ -51,6 +51,8 @@ pub struct Snapshot {
     pub fps: u32,
     pub hotkey: String,
     pub cli_available: bool,
+    /// Gra w fokusie (tytuł okna) — pasek nagrywania pokazuje ją jak Medal.
+    pub game: Option<String>,
     pub control_port: u16,
     pub control_token: String,
 }
@@ -72,6 +74,7 @@ impl Default for Snapshot {
             fps: 60,
             hotkey: "F8".to_string(),
             cli_available: false,
+            game: None,
             control_port: 42_173,
             control_token: String::new(),
         }
@@ -291,6 +294,7 @@ pub fn collect_snapshot() -> Snapshot {
             snapshot.clips = share::list_clips(&Config::default());
         }
     }
+    snapshot.game = crate::game::foreground_title();
     snapshot
 }
 

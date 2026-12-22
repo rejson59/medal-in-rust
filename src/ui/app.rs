@@ -32,6 +32,7 @@ pub const TRAY_MESSAGE: u32 = win32::WM_APP + 10;
 pub enum Page {
     Home,
     Clips,
+    Albums,
     Clip,
     Games,
     Settings,
@@ -41,10 +42,11 @@ pub enum Page {
 
 impl Page {
     /// Wszystkie strony (także szczegóły klipu) — używane przez selftest.
-    pub fn all() -> [Page; 7] {
+    pub fn all() -> [Page; 8] {
         [
             Page::Home,
             Page::Clips,
+            Page::Albums,
             Page::Clip,
             Page::Games,
             Page::Settings,
@@ -53,22 +55,17 @@ impl Page {
         ]
     }
 
-    /// Pozycje w sidebarze (`Ctrl+1`..`Ctrl+6`), bez strony szczegółów klipu.
-    pub fn nav() -> [Page; 6] {
-        [
-            Page::Home,
-            Page::Clips,
-            Page::Games,
-            Page::Settings,
-            Page::Updates,
-            Page::Logs,
-        ]
+    /// Pozycje w lewym pasku (`Ctrl+1`..`Ctrl+4`) — jak w kliencie Medal:
+    /// Start, Biblioteka, Albumy, Gry. Ustawienia otwiera zębatka na dole.
+    pub fn nav() -> [Page; 4] {
+        [Page::Home, Page::Clips, Page::Albums, Page::Games]
     }
 
     pub fn title(self) -> &'static str {
         match self {
             Page::Home => "Start",
             Page::Clips => "Biblioteka",
+            Page::Albums => "Albumy",
             Page::Clip => "Klip",
             Page::Games => "Gry",
             Page::Settings => "Ustawienia",
@@ -81,6 +78,7 @@ impl Page {
         match self {
             Page::Home => "Stan bufora powtórki i szybkie akcje",
             Page::Clips => "Wszystkie nagrania — miniatury, gry i linki",
+            Page::Albums => "Kolekcje klipów: ostatnie, duże, długie", 
             Page::Clip => "Podgląd, przycinanie i udostępnianie wybranego klipu",
             Page::Games => "Wykrywanie gier i ustawienia dla każdej gry",
             Page::Settings => "Motyw, zasobnik i pliki aplikacji",
@@ -93,6 +91,7 @@ impl Page {
         match self {
             Page::Home => "home",
             Page::Clips => "clips",
+            Page::Albums => "albums",
             Page::Clip => "clip",
             Page::Games => "games",
             Page::Settings => "settings",
@@ -109,6 +108,7 @@ impl Page {
         match self {
             Page::Home => Icon::Home,
             Page::Clips => Icon::Clips,
+            Page::Albums => Icon::Album,
             Page::Clip => Icon::Play,
             Page::Games => Icon::Gamepad,
             Page::Settings => Icon::Settings,
@@ -117,7 +117,7 @@ impl Page {
         }
     }
 
-    /// Skrót klawiszowy `Ctrl+1`..`Ctrl+5`.
+    /// Skrót klawiszowy `Ctrl+1`..`Ctrl+4` (pasek boczny).
     pub fn for_index(index: usize) -> Option<Page> {
         Page::nav().get(index).copied()
     }
@@ -127,6 +127,7 @@ impl Page {
 pub enum Icon {
     Home,
     Clips,
+    Album,
     Gamepad,
     Settings,
     Updates,
@@ -206,6 +207,12 @@ pub enum Action {
     SubmitEdit,
     /// Wyczyść filtr biblioteki.
     ClearSearch,
+    /// Otwiera album (kolekcję) i zawęża bibliotekę.
+    OpenAlbum(Album),
+    /// Wraca do pełnej biblioteki.
+    ClearAlbum,
+    /// Przełącza sekcję Ustawień.
+    SettingsSection(usize),
     /// Pobierz FFmpeg bezpośrednio z GitHuba i zapisz ścieżkę.
     FixFfmpeg,
     /// Zainstaluj FFmpeg przez winget (alternatywa bez pobierania ZIP-a).
@@ -250,6 +257,35 @@ pub enum Field {
     UploadKey,
     /// Nazwa bucketa.
     UploadBucket,
+}
+
+/// Kolekcja klipów (album) w bibliotece — liczona z metadanych, bez kopiowania plików.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Album {
+    /// Klipy z ostatnich 7 dni.
+    Recent,
+    /// Klipy większe niż 100 MB.
+    Large,
+    /// Klipy dłuższe niż 60 s.
+    Long,
+}
+
+impl Album {
+    pub fn title(self) -> &'static str {
+        match self {
+            Album::Recent => "Ostatnie 7 dni",
+            Album::Large => "Duże klipy",
+            Album::Long => "Długie klipy",
+        }
+    }
+
+    pub fn subtitle(self) -> &'static str {
+        match self {
+            Album::Recent => "Wszystko nagrane w tym tygodniu",
+            Album::Large => "Ponad 100 MB — dobre do posprzątania",
+            Album::Long => "Ponad minuta — sesje i dłuższe fragmenty",
+        }
+    }
 }
 
 /// Uchwyt timeline, który użytkownik przeciąga.
@@ -377,6 +413,10 @@ pub struct App {
     pub search: String,
     /// Aktywnie edytowane pole tekstowe (jeśli jakieś).
     pub editing: Option<Editing>,
+    /// Wybrana kolekcja (album) zawężająca bibliotekę.
+    pub album: Option<Album>,
+    /// Sekcja na stronie Ustawienia (0 = Nagrywanie, 1 = Aplikacja, …).
+    pub settings_section: usize,
     /// Trwały problem pokazywany na stronie Start (brak FFmpeg, martwy silnik…).
     pub problem: Option<String>,
     /// Trwa próba startu bufora — blokuje podwójne kliknięcia.
@@ -485,6 +525,8 @@ impl App {
             trim_to: 15.0,
             search: String::new(),
             editing: None,
+            album: None,
+            settings_section: 0,
             problem: None,
             engine_starting: false,
             dragging_trim: None,
@@ -1121,6 +1163,22 @@ impl App {
                     format!("Otwieram log silnika: {}", path.display()),
                     ToastKind::Info,
                 );
+            }
+            Action::OpenAlbum(album) => {
+                self.album = Some(album);
+                self.search.clear();
+                self.page = Page::Clips;
+                self.invalidate();
+            }
+            Action::ClearAlbum => {
+                self.album = None;
+                self.invalidate();
+            }
+            Action::SettingsSection(index) => {
+                if index < 4 && self.settings_section != index {
+                    self.settings_section = index;
+                    self.invalidate();
+                }
             }
             Action::ClearSearch => {
                 self.search.clear();
@@ -2173,7 +2231,7 @@ impl App {
         if control {
             match key {
                 win32::VK_OEM_COMMA => self.set_page(Page::Settings),
-                0x31..=0x36 => {
+                0x31..=0x34 => {
                     if let Some(page) = Page::for_index((key - 0x31) as usize) {
                         self.set_page(page);
                     }
