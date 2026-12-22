@@ -39,12 +39,13 @@ Program szuka `medal.exe` obok siebie (a potem w `PATH`), nigdy „w katalogu bi
 | Element | Zachowanie |
 |---|---|
 | Pasek tytułu | Ikona + nazwa, przeciąganie, dwuklik = maksymalizacja, Aero Snap do krawędzi, własne przyciski minimalizuj/maksymalizuj/zamknij. |
-| Sidebar | Nawigacja ikonami: Start, Klipy, Ustawienia, Aktualizacje, Dziennik. Stan bufora i przełącznik motywu na dole. |
-| Start | Stan bufora (pamięć, długość, fps, bitrate), kafelki statystyk, akcje: uruchom/zatrzymaj bufor, zapisz klip, odśwież, folder klipów, dziennik. Lista ostatnich klipów z przyciskiem „Otwórz”. |
-| Biblioteka | **Siatka kart z miniaturami 16:9** (jak w kliencie medal): nazwa gry na miniaturze, czas trwania w rogu, tytuł i data pod spodem. Klik otwiera kartę klipu. Pusta biblioteka podpowiada, co zrobić. |
+| Sidebar | Jak w oryginalnym kliencie Medal: **Start, Biblioteka, Albumy, Gry** (`Ctrl+1`..`Ctrl+4`), a na dole zajętość dysku przez klipy, **zębatka otwierająca Ustawienia**, stan bufora, przełącznik motywu i numer wersji. |
+| Start | **Pasek nagrywania**: nazwa gry z okna w fokusie albo „Czekam na grę” i przycisk „Zapisz klip” z aktualnym klawiszem. Pod nim stan bufora (pamięć, długość, fps, bitrate), kafelki statystyk, akcje: uruchom/zatrzymaj bufor, zapisz klip, odśwież, folder klipów, dziennik. Lista ostatnich klipów z przyciskiem „Otwórz”. |
+| Biblioteka | Filtr albumu (chip „Album: …”), szukanie na żywo, liczba klipów i **siatka kart z miniaturami 16:9** (jak w kliencie medal): nazwa gry na miniaturze, czas trwania w rogu, tytuł i data pod spodem. Klik otwiera kartę klipu. Pusta biblioteka podpowiada, co zrobić. |
+| Albumy | Trzy kolekcje liczone z metadanych: **Ostatnie 7 dni**, **Duże klipy** (>100 MB), **Długie klipy** (>60 s). Kliknięcie zawęża bibliotekę; pliki nie są kopiowane. |
 | Gry | Nazwa klipu z okna gry, lista profili per gra (`[profiles]`) z CQ i fps zmienianymi w miejscu, dodawanie gry z fokusu i usuwanie profili. |
 | Klip | Duża klatka podglądu, metadane (gra, data, długość, rozmiar, ścieżka) i akcje: **Udostępnij** (link), Otwórz, Folder, Usuń (z potwierdzeniem) oraz **przycinanie** — zakres 5/15/30 s / całość i „Odetnij” (nowy plik obok). |
-| Ustawienia | Motyw (systemowy/ciemny/jasny), minimalizacja i zamknięcie do zasobnika, start zminimalizowany, automatyczne aktualizacje, ścieżki do pliku ustawień, logu i katalogu danych (przyciski „Otwórz”). |
+| Ustawienia | Sekcje **Nagrywanie / Aplikacja / Aktualizacje / Dziennik** (jak w Medal). Aplikacja: motyw (systemowy/ciemny/jasny), minimalizacja i zamknięcie do zasobnika, start zminimalizowany, automatyczne aktualizacje, ścieżki do pliku ustawień, logu i katalogu danych (przyciski „Otwórz”). |
 | Aktualizacje | Wersja, źródło, „Sprawdź aktualizacje”, changelog nowej wersji, pobieranie z paskiem postępu, „Zainstaluj i zamknij”. |
 | Dziennik | Ostatnie wpisy logu (mono, kolory poziomów), przyciski: odśwież, otwórz plik, folder logów, archiwizuj. |
 
