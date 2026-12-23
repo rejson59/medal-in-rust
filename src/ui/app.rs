@@ -231,6 +231,10 @@ pub enum Action {
     ToggleFavorite(usize),
     /// Przywraca klip z kosza.
     RestoreClip(usize),
+    /// Wycofuje link udostępnienia klipu (zwraca go do „Na urządzeniu”).
+    UnshareClip(usize),
+    /// Kopia aktualnego linku udostępnienia do schowka.
+    CopyShareLink(usize),
     /// Poprzedni / następny klip w podglądzie.
     PrevClip,
     NextClip,
@@ -1300,6 +1304,34 @@ impl App {
                     }
                 }
             }
+            Action::UnshareClip(index) => {
+                if let Some(clip) = self.snapshot.clips.get(index) {
+                    let path = clip.path.clone();
+                    match crate::upload::forget_link(&path) {
+                        Ok(()) => {
+                            self.set_toast(
+                                "Link udostępnienia wycofano — klip znowu jest na urządzeniu.",
+                                ToastKind::Success,
+                            );
+                            task::refresh(&self.bus);
+                        }
+                        Err(error) => self.set_toast(error, ToastKind::Error),
+                    }
+                }
+            }
+            Action::CopyShareLink(index) => {
+                if let Some(clip) = self.snapshot.clips.get(index) {
+                    if let Some(link) = self.link_for(&clip.path) {
+                        win32::set_clipboard_text(self.hwnd, &link);
+                        self.set_toast("Link udostępnienia wklejony do schowka.", ToastKind::Success);
+                    } else {
+                        self.set_toast(
+                            "Klip nie ma linku — najpierw go udostępnij.",
+                            ToastKind::Info,
+                        );
+                    }
+                }
+            }
             Action::PrevClip => self.step_clip(-1),
             Action::NextClip => self.step_clip(1),
             Action::Noop => {}
@@ -1953,6 +1985,15 @@ impl App {
         self.trim_from = 0.0;
         self.trim_to = clips[target as usize].seconds;
         self.invalidate();
+    }
+
+    /// Najnowszy link udostępnienia danego klipu (z metadanych).
+    fn link_for(&self, path: &std::path::Path) -> Option<String> {
+        self.snapshot
+            .clips
+            .iter()
+            .find(|clip| clip.path == path)
+            .and_then(|clip| clip.share_url.clone())
     }
 
     pub fn content_rect(&self, rect: Rect) -> Rect {

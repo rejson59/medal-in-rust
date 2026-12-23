@@ -46,6 +46,8 @@ pub struct Snapshot {
     pub clips: Vec<share::ClipEntry>,
     /// Klipy w koszu („Ostatnio usunięte”).
     pub trash: Vec<share::ClipEntry>,
+    /// Dzieje publikacji (linki do wklejenia z historią).
+    pub publications: Vec<crate::upload::Publication>,
     pub buffer_seconds: f64,
     pub output_dir: PathBuf,
     pub encoder: String,
@@ -70,6 +72,7 @@ impl Default for Snapshot {
             status_error: None,
             clips: Vec::new(),
             trash: Vec::new(),
+            publications: Vec::new(),
             buffer_seconds: 30.0,
             output_dir: paths::data_dir().join("clips"),
             encoder: "auto".to_string(),
@@ -262,6 +265,7 @@ pub fn collect_snapshot() -> Snapshot {
             snapshot.control_token = cfg.control_token.clone();
             snapshot.clips = share::list_clips(&cfg);
             snapshot.trash = share::list_trash(&cfg);
+            snapshot.publications = crate::upload::list_publications(&cfg);
             // O żywotności silnika decyduje PING, a statystyki są dodatkiem.
             // Wcześniej błąd parsowania STATUSJSON pokazywał „Bufor nie działa”
             // mimo działającego procesu — teraz to tylko brak statystyk.
@@ -297,6 +301,7 @@ pub fn collect_snapshot() -> Snapshot {
             snapshot.config_error = Some(error);
             snapshot.clips = share::list_clips(&Config::default());
             snapshot.trash = share::list_trash(&Config::default());
+            snapshot.publications = crate::upload::list_publications(&Config::default());
         }
     }
     snapshot.game = crate::game::foreground_title();
@@ -869,6 +874,9 @@ pub fn share_clip(bus: &Arc<Bus>, path: PathBuf) {
         match crate::upload::upload(&cfg, &path, &mut progress) {
             Ok(shared) => {
                 if let Err(error) = crate::upload::remember_link(&path, &shared) {
+                    crate::logging::log_warn("share", &error);
+                }
+                if let Err(error) = crate::upload::record_publication(&cfg, &path, &shared) {
                     crate::logging::log_warn("share", &error);
                 }
                 bus.post(Event::Shared(shared.url));

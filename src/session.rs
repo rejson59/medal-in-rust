@@ -615,6 +615,7 @@ pub fn run(cfg: Config) -> i32 {
         let mut requested_restart = false;
         let mut switch_to: Option<String> = None;
         let mut ticks: u32 = 0;
+        let mut wait_for_game = false;
         loop {
             if crate::signals::interrupted() {
                 quit = true;
@@ -647,12 +648,30 @@ pub fn run(cfg: Config) -> i32 {
             // Per-game profiles: every ~2 s look at the focused process.
             ticks = ticks.wrapping_add(1);
             if !cfg.profiles.is_empty() && ticks % 10 == 0 {
-                if let Some(process) = game::foreground_process() {
-                    if let Some(profile) = cfg.profile_for(&process) {
-                        if active_profile.as_deref() != Some(profile.process.as_str()) {
-                            switch_to = Some(profile.process.clone());
+                let foreground = game::foreground_process();
+                let matched = foreground
+                    .as_deref()
+                    .and_then(|process| cfg.profile_for(process));
+                // auto-stop: aktywny profil chce, żeby bufor zatrzymał się sam,
+                // gdy gra się wyłączy (fokalny proces już nie pasuje).
+                if let Some(active) = active_profile.as_deref() {
+                    if let Some(profile) = cfg.profiles.iter().find(|p| p.process == active) {
+                        if profile.auto_stop == Some(true)
+                            && matched.as_ref().map(|p| p.process.as_str()) != Some(active)
+                        {
+                            println!(
+                                "[medal] gra „{}” z auto-stop zatrzymana — bufor oczekuje",
+                                active
+                            );
+                            wait_for_game = true;
                             break;
                         }
+                    }
+                }
+                if let Some(profile) = matched {
+                    if active_profile.as_deref() != Some(profile.process.as_str()) {
+                        switch_to = Some(profile.process.clone());
+                        break;
                     }
                 }
             }
@@ -661,6 +680,46 @@ pub fn run(cfg: Config) -> i32 {
         let tail = pipeline.stop();
         if quit {
             break;
+        }
+
+        if wait_for_game {
+            // OCZEKIWANIE: bufor nie nagrywa, dopóki nie uruchomiona gra z auto-start.
+            active_profile = None;
+            let mut waited = 0u32;
+            while !crate::signals::interrupted() {
+                match rx.recv_timeout(Duration::from_millis(500)) {
+                    Ok(ipc::Command::Quit) => {
+                        quit = true;
+                        break;
+                    }
+                    Ok(ipc::Command::Restart) => {
+                        wait_for_game = false;
+                        break;
+                    }
+                    Err(_) => {}
+                }
+                if let Some(process) = game::foreground_process() {
+                    if let Some(profile) = cfg.profile_for(&process) {
+                        if profile.auto_start == Some(true) {
+                            println!(
+                                "[medal] gra „{}” z auto-start uruchomiona — zaczynam nagrywanie",
+                                profile.process
+                            );
+                            wait_for_game = false;
+                            active_profile = Some(profile.process.clone());
+                            break;
+                        }
+                    }
+                }
+                waited = waited.wrapping_add(1);
+                if waited % 60 == 0 && waited > 0 {
+                    println!("[medal] bufor czeka na grę z auto-start…");
+                }
+            }
+            if quit {
+                break;
+            }
+            continue;
         }
 
         if let Some(process) = switch_to {

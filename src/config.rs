@@ -17,6 +17,10 @@ pub struct GameProfile {
     pub height: Option<u32>,
     pub codec: Option<String>,
     pub ten_bit: Option<bool>,
+    /// Auto-start: bufor nagrywa sam, gdy uruchomiona jest ta gra.
+    pub auto_start: Option<bool>,
+    /// Auto-stop: bufor zatrzymuje się sam, gdy ta gra się wyłączy.
+    pub auto_stop: Option<bool>,
 }
 
 impl GameProfile {
@@ -56,6 +60,16 @@ impl GameProfile {
                 "codec" => profile.codec = Some(unquote(value).trim().to_ascii_lowercase()),
                 "ten_bit" | "10bit" => {
                     profile.ten_bit = Some(parse_bool(value).ok_or_else(|| {
+                        format!("profil „{}”: oczekiwano true/false", name)
+                    })?);
+                }
+                "auto" | "auto_start" => {
+                    profile.auto_start = Some(parse_bool(value).ok_or_else(|| {
+                        format!("profil „{}”: oczekiwano true/false", name)
+                    })?);
+                }
+                "auto_stop" => {
+                    profile.auto_stop = Some(parse_bool(value).ok_or_else(|| {
                         format!("profil „{}”: oczekiwano true/false", name)
                     })?);
                 }
@@ -106,6 +120,12 @@ impl GameProfile {
         }
         if self.ten_bit == Some(true) {
             parts.push(String::from("10-bit"));
+        }
+        if self.auto_start == Some(true) {
+            parts.push(String::from("auto-start"));
+        }
+        if self.auto_stop == Some(true) {
+            parts.push(String::from("auto-stop"));
         }
         if parts.is_empty() {
             String::from("bez zmian")
@@ -790,6 +810,12 @@ impl Config {
                 }
                 if profile.ten_bit == Some(true) {
                     spec.push(String::from("ten_bit=true"));
+                }
+                if profile.auto_start == Some(true) {
+                    spec.push(String::from("auto=true"));
+                }
+                if profile.auto_stop == Some(true) {
+                    spec.push(String::from("auto_stop=true"));
                 }
                 let _ = writeln!(s, "\"{}\" = \"{}\"", profile.process, spec.join(" "));
             }

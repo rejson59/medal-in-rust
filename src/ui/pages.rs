@@ -1641,15 +1641,53 @@ impl App {
             Some(Icon::Check),
         );
         right -= favorite_w + self.px(8);
-        for (label, action, kind, icon) in [
-            ("Udostępnij", Action::ShareClip(index), super::widgets::ButtonKind::Primary, Some(Icon::External)),
-            ("Otwórz", Action::OpenClip(index), super::widgets::ButtonKind::Ghost, Some(Icon::Play)),
-            ("Folder", Action::RevealClip(index), super::widgets::ButtonKind::Ghost, Some(Icon::Folder)),
-            ("Usuń", Action::DeleteClip(index), super::widgets::ButtonKind::Ghost, Some(Icon::Trash)),
+        for (label, action, kind, icon, enabled) in [
+            (
+                "Udostępnij",
+                Action::ShareClip(index),
+                super::widgets::ButtonKind::Primary,
+                Some(Icon::External),
+                true,
+            ),
+            (
+                "Kopiuj",
+                Action::CopyShareLink(index),
+                super::widgets::ButtonKind::Ghost,
+                Some(Icon::Copy),
+                clip.shared,
+            ),
+            (
+                "Wycofaj",
+                Action::UnshareClip(index),
+                super::widgets::ButtonKind::Ghost,
+                Some(Icon::External),
+                clip.shared,
+            ),
+            (
+                "Otwórz",
+                Action::OpenClip(index),
+                super::widgets::ButtonKind::Ghost,
+                Some(Icon::Play),
+                true,
+            ),
+            (
+                "Folder",
+                Action::RevealClip(index),
+                super::widgets::ButtonKind::Ghost,
+                Some(Icon::Folder),
+                true,
+            ),
+            (
+                "Usuń",
+                Action::DeleteClip(index),
+                super::widgets::ButtonKind::Ghost,
+                Some(Icon::Trash),
+                true,
+            ),
         ] {
             let width = p.text_width(self.fonts.body, label) + self.px(56);
             let rect = Rect::new(right - width, area.top, right, area.top + bar_h);
-            self.button(p, rect, label, action, kind, true, icon);
+            self.button(p, rect, label, action, kind, enabled, icon);
             right -= width + self.px(8);
         }
 
@@ -1711,20 +1749,41 @@ impl App {
             y += self.px(24);
         }
 
-        // Ostatni link do udostępnienia (jeśli klip był już wysłany).
-        if let Some(link) = &self.last_link {
+        // Historia publikacji (dzieje z LocalAppData — linki z wcześniejszych wysłań).
+        let history: Vec<crate::upload::Publication> = self
+            .snapshot
+            .publications
+            .iter()
+            .filter(|entry| entry.clip == clip.path.display().to_string())
+            .cloned()
+            .take(6)
+            .collect();
+        if !history.is_empty() {
+            y += self.px(16);
+            self.card(p, Rect::new(info.left, y, info.right, y + self.px(24) + self.px(26) * history.len() as i32));
             p.label(
-                self.fonts.small,
-                "Ostatni link",
-                Rect::new(info.left, y + self.px(4), info.left + self.px(70), y + self.px(22)),
-                palette.text_muted,
+                self.fonts.body_strong,
+                &format!("Dzieje publikacji ({})", history.len()),
+                Rect::new(info.left + self.px(16), y + self.px(10), info.right - self.px(16), y + self.px(28)),
+                palette.text,
             );
-            p.label(
-                self.fonts.small,
-                link,
-                Rect::new(info.left + self.px(76), y + self.px(4), info.right, y + self.px(22)),
-                palette.accent,
-            );
+            let mut hy = y + self.px(32);
+            for entry in &history {
+                let url = entry.url.clone();
+                p.label(
+                    self.fonts.small,
+                    &entry.at,
+                    Rect::new(info.left + self.px(16), hy, info.left + self.px(150), hy + self.px(18)),
+                    palette.text_muted,
+                );
+                p.label(
+                    self.fonts.small,
+                    &format!("{} · {}", crate::fsutil::human_bytes(entry.bytes), url),
+                    Rect::new(info.left + self.px(166), hy - self.px(2), info.right - self.px(16), hy + self.px(20)),
+                    palette.text_soft,
+                );
+                hy += self.px(26);
+            }
         }
 
         // Edytor: oś czasu z uchwytami (przeciąganie) + akcje pod spodem.

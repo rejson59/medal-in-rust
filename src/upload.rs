@@ -11,6 +11,7 @@
 
 use crate::config::Config;
 use crate::fsutil;
+use crate::paths;
 use std::path::{Path, PathBuf};
 
 /// Co użytkownik dostaje po wysłaniu.
@@ -180,8 +181,175 @@ pub fn remember_link(clip: &Path, shared: &Shared) -> Result<PathBuf, String> {
     Ok(sidecar)
 }
 
+/// Usuwa link udostępnienia z metadanych klipu („wycofaj”).
+/// Przywraca klip do grupy *Na urządzeniu*, link nie działa od teraz w aplikacji.
+pub fn forget_link(clip: &Path) -> Result<(), String> {
+    let sidecar = clip.with_extension("json");
+    let text = std::fs::read_to_string(&sidecar)
+        .map_err(|e| format!("nie mogę odczytać metadanych: {}", e))?;
+    let mut lines: Vec<String> = text.lines().map(|line| line.to_string()).collect();
+    lines.retain(|line| {
+        !line.trim_start().starts_with("\"share_url\"")
+            && !line.trim_start().starts_with("\"shared_at\"")
+            && !line.trim_start().starts_with("\"share_object\"")
+    });
+    let mut body = lines.join("\n");
+    if !body.trim_end().ends_with('}') {
+        body.push('}');
+    }
+    body.push('\n');
+    std::fs::write(&sidecar, body).map_err(|e| format!("nie mogę zapisać metadanych: {}", e))
+}
+
 fn escape(text: &str) -> String {
     text.replace('\\', "\\\\").replace('"', "\\\"")
+}
+
+/// Wpis historyczny jednego publikacji.
+#[derive(Clone, Debug)]
+pub struct Publication {
+    pub title: String,
+    pub clip: String,
+    pub url: String,
+    pub object: String,
+    pub bytes: u64,
+    pub at: String,
+    pub unix: u64,
+}
+
+/// Plik z dziejem publikacji: `%LOCALAPPDATA%\medal\shares.json`.
+/// Dzieje są dodatkowym pamięciowo źródłem prawdy — każde przesłanie jest
+/// zapisywane tutaj, nawet jeśli metadane klipu zostały przepisane ręcznie.
+fn history_file() -> PathBuf {
+    paths::data_dir().join("shares.json")
+}
+
+/// Dopisuje wpis do dziejów publikacji (plik JSON, wymóg RAII nie jest
+/// potrzebny — format małej biblioteki, którą zapisujemy atomycznie).
+pub fn record_publication(cfg: &Config, clip: &Path, shared: &Shared) -> Result<PathBuf, String> {
+    let mut entries: Vec<Publication> = list_publications(cfg);
+    let unix = fsutil::unix_now();
+    entries.push(Publication {
+        title: clip
+            .file_stem()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+        clip: clip.display().to_string(),
+        url: shared.url.clone(),
+        object: shared.object.clone(),
+        bytes: shared.bytes,
+        at: fsutil::format_stamp(unix, 0),
+        unix,
+    });
+    write_history(&entries).map_err(|e| format!("nie moge zapisac dziejów publikacji: {}", e))
+}
+
+/// Najnowsze wpisy — najpierw najnowsze.
+pub fn list_publications(_cfg: &Config) -> Vec<Publication> {
+    let path = history_file();
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(_) => return Vec::new(),
+    };
+    let mut entries: Vec<Publication> = Vec::new();
+    for block in text.split('{') {
+        let block = block.trim();
+        if !block.starts_with('\"') {
+            continue;
+        }
+        let title = json_str(block, "title").unwrap_or_default();
+        let clip = json_str(block, "clip").unwrap_or_default();
+        let url = json_str(block, "url").unwrap_or_default();
+        let object = json_str(block, "object").unwrap_or_default();
+        let bytes = json_num(block, "bytes").unwrap_or(0);
+        let at = json_str(block, "at").unwrap_or_default();
+        let unix = json_num(block, "unix").unwrap_or(0);
+        if title.is_empty() || url.is_empty() {
+            continue;
+        }
+        entries.push(Publication {
+            title,
+            clip,
+            url,
+            object,
+            bytes,
+            at,
+            unix,
+        });
+    }
+    entries.sort_by(|a, b| b.unix.cmp(&a.unix));
+    entries.truncate(200);
+    entries
+}
+
+fn write_history(entries: &[Publication]) -> std::io::Result<()> {
+    let path = history_file();
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let mut body = String::from("[\n");
+    for (i, entry) in entries.iter().enumerate() {
+        if i > 0 {
+            body.push_str(",\n");
+        }
+        body.push_str(&format!(
+            "{{\n    \"title\": \"{}\",\n    \"clip\": \"{}\",\n    \"url\": \"{}\",\n    \"object\": \"{}\",\n    \"bytes\": {},\n    \"at\": \"{}\",\n    \"unix\": {}\n  }",
+            escape(&entry.title),
+            escape(&entry.clip),
+            escape(&entry.url),
+            escape(&entry.object),
+            entry.bytes,
+            escape(&entry.at),
+            entry.unix
+        ));
+    }
+    body.push_str("\n]\n");
+    // Atomyczny zapis: plik tymczasowy, potem przemianowanie (jak aktualizator).
+    let temp = path.with_extension("json.part");
+    std::fs::write(&temp, &body)?;
+    std::fs::rename(&temp, &path)
+}
+
+fn json_str(block: &str, key: &str) -> Option<String> {
+    let needle = format!("\\\"{}\\\"", key);
+    let start = block.find(&needle)? + needle.len();
+    let rest = &block[start..];
+    let colon = rest.find(':')? + 1;
+    let rest = rest[colon..].trim_start();
+    if let Some(stripped) = rest.strip_prefix('\"') {
+        let mut out = String::new();
+        let mut chars = stripped.chars();
+        while let Some(ch) = chars.next() {
+            match ch {
+                '\"' => break,
+                '\\' => {
+                    if let Some(next) = chars.next() {
+                        out.push(match next {
+                            'n' => '\n',
+                            't' => '\t',
+                            other => other,
+                        });
+                    }
+                }
+                other => out.push(other),
+            }
+        }
+        Some(out)
+    } else {
+        None
+    }
+}
+
+fn json_num(block: &str, key: &str) -> Option<u64> {
+    let needle = format!("\\\"{}\\\"", key);
+    let start = block.find(&needle)? + needle.len();
+    let rest = &block[start..];
+    let colon = rest.find(':')? + 1;
+    rest[colon..]
+        .trim_start()
+        .split(|c: char| !c.is_ascii_digit())
+        .next()
+        .and_then(|text| text.parse().ok())
 }
 
 #[cfg(windows)]

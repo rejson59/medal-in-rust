@@ -265,6 +265,8 @@ pub struct ClipEntry {
     pub order: u64,
     /// Klip ma link do udostępnienia (metadana `share_url`).
     pub shared: bool,
+    /// Ostatni link udostępnienia (jak w metadanych).
+    pub share_url: Option<String>,
     /// Klip oznaczony jako ulubiony (metadana `favorite`).
     pub favorite: bool,
 }
@@ -349,7 +351,9 @@ fn scan_clips(cfg: &Config, folder: &Path) -> Vec<ClipEntry> {
             .and_then(|v| v.parse::<u64>().ok())
             .map(|unix| fsutil::format_stamp(unix, cfg.tz_offset_minutes))
             .unwrap_or_else(|| fsutil::format_stamp(modified, cfg.tz_offset_minutes));
-        let shared = json_field(&sidecar, "share_url")
+        let share_url = json_field(&sidecar, "share_url");
+        let shared = share_url
+            .as_ref()
             .map(|link| !link.trim().is_empty())
             .unwrap_or(false);
         let favorite = json_field(&sidecar, "favorite")
@@ -364,6 +368,7 @@ fn scan_clips(cfg: &Config, folder: &Path) -> Vec<ClipEntry> {
             created,
             order: modified,
             shared,
+            share_url,
             favorite,
         });
     }
