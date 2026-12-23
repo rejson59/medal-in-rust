@@ -3,6 +3,21 @@
 Wersjonowanie: `MAJOR.MINOR.PATCH` — każda wersja to gotowe binarki w
 [Releases](https://github.com/rejson59/medal-in-rust/releases) z `SHA256SUMS.txt`.
 
+## [1.9.3] — 2026-12-19
+
+**Szybszy system aktualizacji — sprawdzanie plików z repo**
+
+- **Aktualizacje sprawdzane bezpośrednio z repo** — domyślne źródło zmienione
+  z endpointu `releases/latest` na plik `update.json` na głównej gałąży repo
+  (`raw.githubusercontent.com`). Aplikacja odbiera manifest z repo zamiast
+  czekając na publikację release'a — nowa wersja jest widoczna za moment.
+- **Manifest `update.json` w repo** — plik z wersją, adresem pobierania,
+  rozmiarem i notatkami. Workflow CI (`update-manifest.yml`) automatycznie
+  buduje instalator i odświeża manifest przy zmianie wersji.
+- **Workflow release uproszczony do Windows** — publikacja nie blokuje się na
+  kolejkę macOS; binarka Windows (instalator NSIS + zip) opublikowana
+  bezpośrednio przy tagu `v*`.
+
 ## [1.9.2] — 2026-12-19
 
 **Wygląd zgodny z oryginalnym klientem Medal**

@@ -1,7 +1,8 @@
 name: Release
 
-# Wydanie: gotowe binarki dla trzech systemów + sumy kontrolne.
-# Uruchamia się na tagu `v*` albo ręcznie (workflow_dispatch z polem `tag`).
+# Wydanie: binarka Windows (instalator NSIS + zip) + suma kontrolna.
+# Uruchamia się na tagu `v*`. Tylko Windows — na razie nie ma binarek
+# Linux/macOS (nikt ich nie pobiera).
 
 on:
   push:
@@ -17,73 +18,37 @@ permissions:
 
 jobs:
   package:
-    name: paczka (${{ matrix.slug }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-latest
-            slug: linux-x86_64
-            kind: tar
-          - os: windows-latest
-            slug: windows-x86_64
-            kind: zip
-          - os: macos-latest
-            slug: macos-arm64
-            kind: tar
+    name: paczka (windows-x86_64)
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-
       - uses: dtolnay/rust-toolchain@stable
-
-      - name: Build (release)
-        shell: bash
+      - name: Buduj (release)
+        shell: pwsh
         run: cargo build --release --locked
-
       - name: Wersja
-        shell: bash
-        run: |
-          bin=target/release/medal
-          if [ "${{ runner.os }}" = "Windows" ]; then bin="$bin.exe"; fi
-          "$bin" --version
-
-      - name: Pakuj (Linux/macOS)
-        if: matrix.kind == 'tar'
-        shell: bash
-        run: |
-          set -euo pipefail
-          slug="${{ matrix.slug }}"
-          stage="medal-$slug"
-          rm -rf "$stage" && mkdir -p "$stage"
-          cp target/release/medal "$stage/"
-          cp README.md config.example.toml "$stage/"
-          [ -f LICENSE ] && cp LICENSE "$stage/" || true
-          cp -r docs "$stage/"
-          tar -czf "medal-$slug.tar.gz" "$stage"
-          ls -l "medal-$slug.tar.gz"
-
-      - name: Pakuj (Windows)
-        if: matrix.kind == 'zip'
         shell: pwsh
         run: |
-          $slug = "${{ matrix.slug }}"
+          $info = Get-Item target\release\medal.exe
+          "FileVersion: [$($info.VersionInfo.FileVersion)]"
+          "ProductVersion: [$($info.VersionInfo.ProductVersion)]"
+      - name: Pakuj (Windows)
+        shell: pwsh
+        run: |
+          $slug = "windows-x86_64"
           $stage = "medal-$slug"
           Remove-Item -Recurse -Force $stage -ErrorAction SilentlyContinue
           New-Item -ItemType Directory $stage | Out-Null
-          Copy-Item target/release/medal.exe $stage
-          Copy-Item target/release/medal-desktop.exe $stage
+          Copy-Item target\release\medal.exe $stage
+          Copy-Item target\release\medal-desktop.exe $stage
           Copy-Item README.md, config.example.toml $stage
           if (Test-Path LICENSE) { Copy-Item LICENSE $stage }
           Copy-Item docs $stage -Recurse
           Compress-Archive -Path $stage -DestinationPath "medal-$slug.zip" -Force
           Get-ChildItem "medal-$slug.zip"
-
       - name: "Instalator Windows (NSIS: Start Menu, pulpit, deinstalacja)"
-        if: matrix.kind == 'zip'
         shell: pwsh
         run: |
-          # Obraz windows-latest nie ma NSIS w Program Files — doinstalowujemy.
           $candidates = @(
             (Join-Path ${env:ProgramFiles(x86)} 'NSIS\makensis.exe'),
             (Join-Path $env:ProgramFiles 'NSIS\makensis.exe')
@@ -94,141 +59,68 @@ jobs:
             $makensis = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
           }
           if (-not $makensis) { throw 'nie udalo sie zainstalowac NSIS' }
-          Write-Host "makensis: $makensis"
           $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
           Write-Host "wersja instalatora: $version"
-          # OutFile wskazuje na ..\dist — katalog musi istniec przed makensis.
           New-Item -ItemType Directory -Force dist | Out-Null
           & $makensis "/DAPP_VERSION=$version" 'installer\medal.nsi'
           if ($LASTEXITCODE -ne 0) { throw "makensis zakonczyl sie kodem $LASTEXITCODE" }
           $setup = 'dist\medal-desktop-setup.exe'
           if (-not (Test-Path $setup)) { throw "brak instalatora $setup" }
           Write-Host "instalator: $((Get-Item $setup).Length) B"
-          # Zasoby instalatora: ikona i wersja (te same co w aplikacji).
-          Add-Type -AssemblyName System.Drawing
-          $icon = [System.Drawing.Icon]::ExtractAssociatedIcon((Resolve-Path $setup))
-          if ($null -eq $icon) { throw 'instalator bez ikony' }
-          # Kopia w katalogu glownym: artefakt zachowuje sciezki wzgledne,
-          # a `dist/dist/...` rozjechaloby publikacje wydania.
           Copy-Item $setup 'medal-desktop-setup.exe' -Force
           Write-Host "instalator: $((Get-Item 'medal-desktop-setup.exe').Length) B"
-
       - name: Suma kontrolna
-        shell: bash
+        shell: pwsh
         run: |
-          set -euo pipefail
-          if [ "${{ runner.os }}" = "Windows" ]; then
-            for file in medal-*.zip medal-desktop-setup.exe; do
-              [ -f "$file" ] || continue
-              sha256sum "$file" > "$(basename "$file").sha256"
-            done
-          elif [ "${{ runner.os }}" = "macOS" ]; then
-            file=$(ls medal-*.tar.gz)
-            shasum -a 256 "$file" > "$file.sha256"
-          else
-            file=$(ls medal-*.tar.gz)
-            sha256sum "$file" > "$file.sha256"
-          fi
-          cat "$file.sha256"
-
+          for file in medal-windows-x86_64.zip medal-desktop-setup.exe; do
+            if (Test-Path $file) {
+              (Get-FileHash $file -Algorithm SHA256).Hash.ToLowerInvariant() + "  " + $file |
+                Out-File -Encoding ascii "$file.sha256"
+            }
+          }
+          Get-ChildItem *.sha256 | ForEach-Object { Get-Content $_.FullName }
       - uses: actions/upload-artifact@v4
         with:
-          name: medal-${{ matrix.slug }}
+          name: medal-windows-x86_64
           path: |
-            medal-${{ matrix.slug }}.tar.gz
-            medal-${{ matrix.slug }}.zip
-            medal-${{ matrix.slug }}.*.sha256
+            medal-windows-x86_64.zip
+            medal-windows-x86_64.zip.sha256
             medal-desktop-setup.exe
             medal-desktop-setup.exe.sha256
           if-no-files-found: ignore
 
-  publish:
-    name: wydanie na GitHubie
-    needs: package
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/download-artifact@v4
-        with:
-          path: dist
-          merge-multiple: true
-
-      - name: Zbierz pliki i sumy
-        shell: bash
-        run: |
-          set -euo pipefail
-          ls -l dist
-          cd dist
-          cat *.sha256 > SHA256SUMS.txt
-          echo "---"
-          cat SHA256SUMS.txt
-          rm -f *.sha256
-
       - name: Opis wydania
-        shell: bash
+        shell: pwsh
         run: |
-          tag="${{ github.event.inputs.tag }}"
-          if [ -z "$tag" ]; then tag="${GITHUB_REF_NAME}"; fi
-          version="${tag#v}"
-          # Sekcja z docs/CHANGELOG.md dla tej wersji (jesli istnieje).
-          awk -v ver="$version" '
-            index($0, "## [" ver "]") == 1 { flag = 1; next }
-            flag && index($0, "## [") == 1 { exit }
-            flag { print }
-          ' docs/CHANGELOG.md > changelog-section.md || true
-          if [ -s changelog-section.md ]; then
-            { echo "## Co nowego w $tag"; echo; cat changelog-section.md; echo; } > notes-head.md
-          else
-            : > notes-head.md
-          fi
-          cat > notes-body.md <<'EOF'
-          Gotowe binarki medala. Bez Rusta, bez kompilacji.
+          $tag = "${{ github.event.inputs.tag }}"
+          if (-not $tag) { $tag = "$env:GITHUB_REF_NAME" }
+          $version = $tag -replace '^v', ''
+          $changelog = ''
+          if (Test-Path docs\CHANGELOG.md) {
+            $lines = Get-Content docs\CHANGELOG.md
+            $start = ($lines | Select-String -Pattern "^## \[$version\]" | Select-Object -First 1).LineNumber
+            if ($start) {
+              $i = $start
+              while ($i -le $lines.Count) {
+                if ($lines[$i - 1] -match '^## \[') { break }
+                $changelog += $lines[$i - 1] + "`n"
+                $i++
+              }
+            }
+          }
+          $notes = "## Co nowego w $tag`n`n$changelog`n`n## Aktualizacje — szybki system z repo`n`nAplikacja sprawdza plik `update.json` bezpośrednio na głównej gałąży repo zamiast endpointu `releases/latest`. Nowa wersja jest widoczna za moment, bez czekania na publikację release'a.`n`n## Instalacja (Windows, okno + zasobnik)`n1. Pobierz i uruchom `medal-desktop-setup.exe` — instalator bez UAC tworzy skrót w menu Start, opcjonalny skrót na pulpicie i deinstalator.`n2. W oknie: **Start → Uruchom bufor**, w grze `F8` zapisuje klip.`n3. Aktualizacje: zakładka **Aktualizacje** albo `medal-desktop.exe --update-check`."
+          $notes | Out-File -Encoding utf8 notes.md
+          Get-Content notes.md
 
-          ## Instalacja (Windows, okno + zasobnik)
-          1. Pobierz i uruchom `medal-desktop-setup.exe` — instalator bez UAC tworzy
-             skrót w menu Start (ikona z `.exe`), opcjonalny skrót na pulpicie
-             i deinstalator. Bufor działa w tle, okno jest opcjonalne.
-          2. W oknie: **Start → Uruchom bufor**, w grze `F8` zapisuje klip.
-          3. Aktualizacje: zakładka **Aktualizacje** (GitHub Releases) albo
-             `medal-desktop.exe --update-check`.
-
-          ## Instalacja (Windows, sama konsola)
-          1. Pobierz `medal-windows-x86_64.zip`, rozpakuj np. do `C:\Tools\medal`.
-          2. Zainstaluj FFmpeg: `winget install Gyan.FFmpeg` (albo wrzuć `ffmpeg.exe` do `PATH`).
-          3. `medal.exe setup` — zmierzy sprzęt i zapisze `medal.toml`.
-          4. `medal.exe audio` — sprawdź, czy widzi pętlę systemową (Stereo Mix / VB-Cable).
-          5. `medal.exe run` — bufor startuje, `F8` zapisuje klip.
-          6. `medal.exe autostart on` — bufor razem z systemem.
-
-          ## Instalacja (Linux)
-          ```bash
-          tar -xzf medal-linux-x86_64.tar.gz
-          sudo install -m755 medal-linux-x86_64/medal /usr/local/bin/medal
-          medal setup && medal run
-          ```
-          Wymagania: `ffmpeg` 6.0+ (`apt install ffmpeg`), do hotkeya grupa `input`
-          (`sudo usermod -aG input $USER`), do Wayland: `wf-recorder` + `capture.input_pipe`.
-
-          ## Weryfikacja
-          `medal doctor`, `medal bench`, `medal selftest` — bez uruchamiania gry.
-          Sumy kontrolne w `SHA256SUMS.txt`.
-          EOF
-          cat notes-head.md notes-body.md > notes.md
-          echo "--- notatki ($(wc -l < notes.md) linii)"
-          head -20 notes.md
-
-      - name: Utwórz wydanie
-        shell: bash
+      - name: Opublikuj wydanie
+        shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          set -euo pipefail
-          tag="${{ github.event.inputs.tag }}"
-          if [ -z "$tag" ]; then tag="${GITHUB_REF_NAME}"; fi
-          # release z tym samym tagiem mógł już istnieć (ponowne uruchomienie)
-          if gh release view "$tag" >/dev/null 2>&1; then
-            gh release upload "$tag" dist/* --clobber
-          else
-            gh release create "$tag" dist/* --title "medal $tag" --notes-file notes.md
-          fi
+          $tag = "${{ github.event.inputs.tag }}"
+          if (-not $tag) { $tag = "$env:GITHUB_REF_NAME" }
+          if (gh release view $tag *> $null) {
+            gh release upload $tag medal-desktop-setup.exe medal-desktop-setup.exe.sha256 medal-windows-x86_64.zip medal-windows-x86_64.zip.sha256 --clobber
+          } else {
+            gh release create $tag --title "medal $tag" --notes-file notes.md medal-desktop-setup.exe medal-desktop-setup.exe.sha256 medal-windows-x86_64.zip medal-windows-x86_64.zip.sha256
+          }

@@ -1,7 +1,7 @@
 {
-  "version": "1.9.1",
-  "download_url": "https://github.com/rejson59/medal-in-rust/releases/download/v1.9.1/medal-desktop-setup.exe",
+  "version": "1.9.3",
+  "download_url": "https://github.com/rejson59/medal-in-rust/releases/download/v1.9.3/medal-desktop-setup.exe",
   "download_name": "medal-desktop-setup.exe",
   "size": 651623,
-  "notes": "Aktualizacja bezpośrednio z repo: system sprawdza plik update.json na głównej gałąży zamiast endpointu releases/latest. Szybsze pojedzenie nowej wersji — bez czekania na publikację release."
+  "notes": "Szybszy system aktualizacji: aplikacja sprawdza plik update.json bezpośrednio na głównej gałąży repo zamiast endpointu releases/latest. Nowa wersja jest widoczna za moment, bez czekania na publikację release'a."
 }
