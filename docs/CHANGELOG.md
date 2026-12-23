@@ -32,6 +32,13 @@ odpowiadają klientowi Medal na Windows:
 - **Podgląd klipu**: strzałki ‹ › przechodzą do poprzedniego/następnego klipu,
   przycisk **Ulubione** dodaje gwiazdkę, a **Usuń** przenosi klip do
   *Ostatnio usunięte* (z możliwością przywrócenia), zamiast kasować na stałe.
+- **Dzieje publikacji**: każde wysłanie klip do chmury zapisywane jest w
+  `%LOCALAPPDATA%\medal\shares.json` (link, rozmiar, godzina). Na karcie
+  klipu poniżej metadanych widać ostatnie publikacje; **Kopiuj** wkłada link
+  do schowka, a **Wycofaj** zwraca klip do grupy *Na urządzeniu*.
+- **Auto start/stop**: profil gry może zawierać `auto=true` — bufor zaczyna
+  nagrywać sam, gdy gra się uruchomi, i `auto_stop=true` — zatrzymuje się
+  sam, gdy gra się wyłączy, a następnie czekaje na kolejną z `auto=true`.
 
 ## [1.8.2] — 2026-12-19
 
