@@ -72,10 +72,10 @@ jobs:
       - name: Suma kontrolna
         shell: pwsh
         run: |
-          for file in medal-windows-x86_64.zip medal-desktop-setup.exe; do
+          foreach ($file in @('medal-windows-x86_64.zip', 'medal-desktop-setup.exe')) {
             if (Test-Path $file) {
-              (Get-FileHash $file -Algorithm SHA256).Hash.ToLowerInvariant() + "  " + $file |
-                Out-File -Encoding ascii "$file.sha256"
+              $hash = (Get-FileHash $file -Algorithm SHA256).Hash.ToLowerInvariant()
+              "$hash  $file" | Out-File -Encoding ascii "$file.sha256"
             }
           }
           Get-ChildItem *.sha256 | ForEach-Object { Get-Content $_.FullName }
