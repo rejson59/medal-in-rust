@@ -94,21 +94,28 @@ jobs:
         run: |
           $tag = "${{ github.event.inputs.tag }}"
           if (-not $tag) { $tag = "$env:GITHUB_REF_NAME" }
-          $version = $tag -replace '^v', ''
-          $changelog = ''
-          if (Test-Path docs\CHANGELOG.md) {
-            $lines = Get-Content docs\CHANGELOG.md
-            $start = ($lines | Select-String -Pattern "^## \[$version\]" | Select-Object -First 1).LineNumber
-            if ($start) {
-              $i = $start
-              while ($i -le $lines.Count) {
-                if ($lines[$i - 1] -match '^## \[') { break }
-                $changelog += $lines[$i - 1] + "`n"
-                $i++
-              }
-            }
-          }
-          $notes = "## Co nowego w $tag`n`n$changelog`n`n## Aktualizacje — szybki system z repo`n`nAplikacja sprawdza plik `update.json` bezpośrednio na głównej gałąży repo zamiast endpointu `releases/latest`. Nowa wersja jest widoczna za moment, bez czekania na publikację release'a.`n`n## Instalacja (Windows, okno + zasobnik)`n1. Pobierz i uruchom `medal-desktop-setup.exe` — instalator bez UAC tworzy skrót w menu Start, opcjonalny skrót na pulpicie i deinstalator.`n2. W oknie: **Start → Uruchom bufor**, w grze `F8` zapisuje klip.`n3. Aktualizacje: zakładka **Aktualizacje** albo `medal-desktop.exe --update-check`."
+          $notes = @"
+          ## Co nowego w $tag
+
+          **Szybszy system aktualizacji — sprawdzanie plików z repo**
+
+          - Aktualizacje sprawdzane bezpośrednio z repo: aplikacja odbiera plik
+            `update.json` na głównej gałąży zamiast endpointu `releases/latest`.
+            Nowa wersja jest widoczna za moment, bez czekania na publikację
+            release'a.
+          - Manifest `update.json` w repo z wersją, adresem pobierania i
+            notatkami; workflow CI automatycznie odświeża go przy zmianie wersji.
+          - Workflow release uproszczony do Windows — publikacja nie blokuje się
+            na kolejkę macOS.
+
+          ## Instalacja (Windows, okno + zasobnik)
+          1. Pobierz i uruchom `medal-desktop-setup.exe` — instalator bez UAC
+             tworzy skrót w menu Start, opcjonalny skrót na pulpicie i
+             deinstalator.
+          2. W oknie: **Start → Uruchom bufor**, w grze `F8` zapisuje klip.
+          3. Aktualizacje: zakładka **Aktualizacje** albo
+             `medal-desktop.exe --update-check`.
+          "@
           $notes | Out-File -Encoding utf8 notes.md
           Get-Content notes.md
 
