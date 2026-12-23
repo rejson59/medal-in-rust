@@ -690,9 +690,6 @@ impl EncoderKind {
             EncoderKind::NvencH264 | EncoderKind::NvencHevc | EncoderKind::NvencAv1 => {
                 a.pair("-preset", gpu_preset(cfg));
                 a.pair("-tune", "ll");
-                a.pair("-rc", "vbr");
-                a.pair("-cq", q);
-                a.pair("-b:v", "0");
                 a.pair("-zerolatency", "1");
                 a.pair("-rc-lookahead", "0");
                 a.pair("-g", gop);
@@ -705,9 +702,16 @@ impl EncoderKind {
                     a.pair("-pix_fmt", "p010le");
                     a.pair("-profile:v", "main10");
                 }
-                if cfg.max_bitrate_kbps > 0 {
+                if preset_uses_bitrate(cfg.quality_preset.as_str()) && cfg.max_bitrate_kbps > 0 {
+                    // Staly bitrate (preset `medal`) — jak domyslnie w oryginalnym kliencie.
+                    a.pair("-rc", "cbr");
+                    a.pair("-b:v", format!("{}k", cfg.max_bitrate_kbps));
                     a.pair("-maxrate", format!("{}k", cfg.max_bitrate_kbps));
                     a.pair("-bufsize", format!("{}k", cfg.max_bitrate_kbps * 2));
+                } else {
+                    a.pair("-rc", "vbr");
+                    a.pair("-cq", q);
+                    a.pair("-b:v", "0");
                 }
             }
             EncoderKind::AmfH264 | EncoderKind::AmfHevc | EncoderKind::AmfAv1 => {
@@ -756,7 +760,15 @@ impl EncoderKind {
             EncoderKind::X264 | EncoderKind::X265 => {
                 a.pair("-preset", cpu_preset(cfg));
                 a.pair("-tune", "zerolatency");
-                a.pair("-crf", q);
+                if preset_uses_bitrate(cfg.quality_preset.as_str()) && cfg.max_bitrate_kbps > 0 {
+                    // Staly bitrate (preset `medal`).
+                    a.pair("-crf", q);
+                    a.pair("-b:v", format!("{}k", cfg.max_bitrate_kbps));
+                    a.pair("-maxrate", format!("{}k", cfg.max_bitrate_kbps));
+                    a.pair("-bufsize", format!("{}k", cfg.max_bitrate_kbps * 2));
+                } else {
+                    a.pair("-crf", q);
+                }
                 a.pair("-g", gop.clone());
                 a.pair("-keyint_min", gop);
                 a.pair("-sc_threshold", "0");
@@ -787,6 +799,23 @@ impl EncoderKind {
         }
         a.0
     }
+}
+
+/// Wartosc CQ dla presetu jakosci obrazu (jak w oryginalnym kliencie Medal).
+/// `medal` to preset domyslny — stala jakosc CQ 21.
+fn preset_quality(preset: &str) -> u32 {
+    match preset {
+        "medium" => 28,
+        "high" => 23,
+        "very_high" => 19,
+        "ultra" => 15,
+        _ => 21,
+    }
+}
+
+/// Czy preset uzywa staego bitrate (`medal`) — wtedy max_bitrate_kbps jest sensowna.
+fn preset_uses_bitrate(preset: &str) -> bool {
+    preset == "medal"
 }
 
 pub fn resolve_encoder(cfg: &Config, ff: &Ffmpeg) -> Result<EncoderKind, String> {
@@ -1084,6 +1113,17 @@ pub fn build_plan(
     }
 
     let gop = (cfg.fps * cfg.segment_seconds).max(1);
+    // Preset jakosci obrazu jak w kliencie Medal: `medal` to stala jakosc domyslna,
+    // pozostale presety przekladaja sie na wartosci CQ.
+    let mut plan_cfg = (*cfg).clone();
+    if preset_uses_bitrate(cfg.quality_preset.as_str()) {
+        // Staly bitrate: jesli nie podano limitu, przyjmujemy domysl 40 Mbps (jak Medal).
+        if plan_cfg.max_bitrate_kbps == 0 {
+            plan_cfg.max_bitrate_kbps = 40_000;
+        }
+    } else {
+        plan_cfg.quality = preset_quality(cfg.quality_preset.as_str());
+    }
     let mut a = Args::new();
     a.a("-hide_banner");
     a.a("-nostdin");
@@ -1176,6 +1216,11 @@ pub fn build_plan(
         // Make sure the CPU encoder receives 10-bit frames after scaling.
         vf.push(format!("format={}", sw_format));
     }
+    // Zakres kolorow: `full` wymusza pewny zakres kolorow w wyjsciu (jak opcja
+    // "Full" w oryginalnym kliencie Medal). `limited` to domysl i nie dodajemy filtra.
+    if cfg.color_range == "full" {
+        vf.push(String::from("setparams=range=full"));
+    }
 
     let mut graph: Vec<String> = Vec::new();
     let mut video_map: Option<String> = None;
@@ -1244,15 +1289,18 @@ pub fn build_plan(
     }
 
     // ---- codec args --------------------------------------------------------
-    for arg in encoder.video_args(cfg, gop, deep) {
+    for arg in encoder.video_args(&plan_cfg, gop, deep) {
         a.a(arg);
     }
     if !audio_maps.is_empty() {
-        a.pair("-c:a", "aac");
+        a.pair("-c:a", plan_cfg.audio_codec.as_str());
         a.pair("-b:a", "192k");
         a.pair("-ar", "48000");
         a.pair("-ac", "2");
     }
+
+    // ---- tryb klatek: CFR (stala) albo VFR (zmienna, jak domyslnie w Medal) ----
+    a.pair("-fps_mode", plan_cfg.fps_mode.as_str());
 
     // ---- muxer: fragmented MP4 on stdout -----------------------------------
     a.pair("-movflags", "+frag_keyframe+empty_moov+default_base_moof");
@@ -1266,13 +1314,17 @@ pub fn build_plan(
         String::from("native")
     };
     let summary = format!(
-        "{} -> {}{} | {}@{} | CQ {} | GOP {} kl. | audio: {}",
+        "{} -> {}{} | {}@{} | {} | GOP {} kl. | audio: {}",
         backend.label(),
         encoder.label(),
         if deep { " 10-bit" } else { "" },
         resolution,
         cfg.fps,
-        cfg.quality,
+        if preset_uses_bitrate(cfg.quality_preset.as_str()) {
+            format!("CBR {} kbit/s", plan_cfg.max_bitrate_kbps)
+        } else {
+            format!("CQ {}", plan_cfg.quality)
+        },
         gop,
         if audio_maps.is_empty() {
             String::from("nie")

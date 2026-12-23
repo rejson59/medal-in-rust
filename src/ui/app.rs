@@ -252,6 +252,14 @@ pub enum Action {
     ToggleGameDetect,
     /// Dodaj profil dla gry, która ma teraz fokus.
     AddGameProfile,
+    /// Wybierz preset jakości obrazu (medal/medium/high/very_high/ultra).
+    SetQualityPreset(String),
+    /// Wybierz tryb klatek (cfr/vfr).
+    SetFpsMode(String),
+    /// Wybierz zakres kolorów (limited/full).
+    SetColorRange(String),
+    /// Wybierz kodek audio (opus/aac).
+    SetAudioCodec(String),
     /// Zmień jakość (CQ) w profilu gry o indeksie.
     CycleProfileQuality(usize),
     /// Zmień fps w profilu gry o indeksie.
@@ -1405,6 +1413,70 @@ impl App {
                             },
                             ToastKind::Success,
                         );
+                        task::refresh(&self.bus);
+                    }
+                    Err(error) => self.set_toast(error, ToastKind::Error),
+                }
+            }
+            Action::SetQualityPreset(preset) => {
+                let captured = preset.clone();
+                match task::edit_engine_config(|cfg| cfg.quality_preset = captured) {
+                    Ok(mut cfg) => {
+                        if let Err(error) = cfg.validate() {
+                            self.set_toast(error, ToastKind::Error);
+                            task::refresh(&self.bus);
+                            return;
+                        }
+                        self.snapshot.engine = cfg;
+                        self.set_toast(format!("Preset jakości: {}", preset), ToastKind::Success);
+                        task::refresh(&self.bus);
+                    }
+                    Err(error) => self.set_toast(error, ToastKind::Error),
+                }
+            }
+            Action::SetFpsMode(mode) => {
+                let captured = mode.clone();
+                match task::edit_engine_config(|cfg| cfg.fps_mode = captured) {
+                    Ok(mut cfg) => {
+                        if let Err(error) = cfg.validate() {
+                            self.set_toast(error, ToastKind::Error);
+                            task::refresh(&self.bus);
+                            return;
+                        }
+                        self.snapshot.engine = cfg;
+                        self.set_toast(format!("Tryb klatek: {}", mode), ToastKind::Success);
+                        task::refresh(&self.bus);
+                    }
+                    Err(error) => self.set_toast(error, ToastKind::Error),
+                }
+            }
+            Action::SetColorRange(range) => {
+                let captured = range.clone();
+                match task::edit_engine_config(|cfg| cfg.color_range = captured) {
+                    Ok(mut cfg) => {
+                        if let Err(error) = cfg.validate() {
+                            self.set_toast(error, ToastKind::Error);
+                            task::refresh(&self.bus);
+                            return;
+                        }
+                        self.snapshot.engine = cfg;
+                        self.set_toast(format!("Zakres kolorów: {}", range), ToastKind::Success);
+                        task::refresh(&self.bus);
+                    }
+                    Err(error) => self.set_toast(error, ToastKind::Error),
+                }
+            }
+            Action::SetAudioCodec(codec) => {
+                let captured = codec.clone();
+                match task::edit_engine_config(|cfg| cfg.audio_codec = captured) {
+                    Ok(mut cfg) => {
+                        if let Err(error) = cfg.validate() {
+                            self.set_toast(error, ToastKind::Error);
+                            task::refresh(&self.bus);
+                            return;
+                        }
+                        self.snapshot.engine = cfg;
+                        self.set_toast(format!("Kodek audio: {}", codec), ToastKind::Success);
                         task::refresh(&self.bus);
                     }
                     Err(error) => self.set_toast(error, ToastKind::Error),

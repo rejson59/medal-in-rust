@@ -181,6 +181,15 @@ pub struct Config {
     pub quality: u32,
     /// Optional cap in kbit/s (0 = uncapped CQ mode).
     pub max_bitrate_kbps: u32,
+    /// Preset jakosci obrazu, jak w oryginalnym kliencie Medal:
+    /// `medal` (staly bitrate) albo `medium`/`high`/`very_high`/`ultra` (stala jakosc).
+    pub quality_preset: String,
+    /// Tryb klatek: `cfr` (stala) albo `vfr` (zmienna — zachowuje tempo klatek gry).
+    pub fps_mode: String,
+    /// Zakres kolorow: `limited` albo `full`.
+    pub color_range: String,
+    /// Kodek audio wyjscia: `opus` (domyslny, jak w Medal) albo `aac`.
+    pub audio_codec: String,
     /// Encoder preset name (GPU encoders: `p1`..`p7`, CPU: `ultrafast`..`veryslow`).
     pub preset: String,
     /// GOP / fragment length. Every clip starts on a keyframe boundary.
@@ -282,6 +291,10 @@ impl Default for Config {
             ten_bit: false,
             quality: 21,
             max_bitrate_kbps: 0,
+            quality_preset: String::from("medal"),
+            fps_mode: String::from("vfr"),
+            color_range: String::from("limited"),
+            audio_codec: String::from("opus"),
             preset: String::from("p4"),
             segment_seconds: 2,
             audio_enabled: true,
@@ -600,6 +613,10 @@ impl Config {
             "max_bitrate_kbps" | "bitrate_kbps" => {
                 self.max_bitrate_kbps = parse_u64(value).ok_or("oczekiwano liczby")? as u32
             }
+            "quality_preset" => self.quality_preset = unquote(value).to_ascii_lowercase(),
+            "fps_mode" => self.fps_mode = unquote(value).to_ascii_lowercase(),
+            "color_range" => self.color_range = unquote(value).to_ascii_lowercase(),
+            "audio_codec" => self.audio_codec = unquote(value).to_ascii_lowercase(),
             "preset" => self.preset = unquote(value),
             "segment_seconds" => {
                 self.segment_seconds = parse_u64(value).ok_or("oczekiwano liczby")? as u32
@@ -660,6 +677,30 @@ impl Config {
         }
         if self.quality < 1 || self.quality > 51 {
             return Err(String::from("quality musi byc w zakresie 1..=51"));
+        }
+        if !matches!(self.quality_preset.as_str(), "medal" | "medium" | "high" | "very_high" | "ultra") {
+            return Err(format!(
+                "quality_preset = \"{}\" jest nieznany (dozwolone: medal, medium, high, very_high, ultra)",
+                self.quality_preset
+            ));
+        }
+        if !matches!(self.fps_mode.as_str(), "cfr" | "vfr") {
+            return Err(format!(
+                "fps_mode = \"{}\" jest nieznany (dozwolone: cfr, vfr)",
+                self.fps_mode
+            ));
+        }
+        if !matches!(self.color_range.as_str(), "limited" | "full") {
+            return Err(format!(
+                "color_range = \"{}\" jest nieznany (dozwolone: limited, full)",
+                self.color_range
+            ));
+        }
+        if !matches!(self.audio_codec.as_str(), "opus" | "aac") {
+            return Err(format!(
+                "audio_codec = \"{}\" jest nieznany (dozwolone: opus, aac)",
+                self.audio_codec
+            ));
         }
         if self.control_port == 0 {
             self.control_port = 42_173;
@@ -754,6 +795,10 @@ impl Config {
         let _ = writeln!(s, "ten_bit = {}", self.ten_bit);
         let _ = writeln!(s, "quality = {}", self.quality);
         let _ = writeln!(s, "max_bitrate_kbps = {}", self.max_bitrate_kbps);
+        let _ = writeln!(s, "quality_preset = \"{}\"", self.quality_preset);
+        let _ = writeln!(s, "fps_mode = \"{}\"", self.fps_mode);
+        let _ = writeln!(s, "color_range = \"{}\"", self.color_range);
+        let _ = writeln!(s, "audio_codec = \"{}\"", self.audio_codec);
         let _ = writeln!(s, "preset = \"{}\"", self.preset);
         let _ = writeln!(s, "segment_seconds = {}", self.segment_seconds);
         s.push_str("\n[audio]\n");

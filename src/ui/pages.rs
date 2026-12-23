@@ -2037,6 +2037,144 @@ impl App {
         }
         y = engine_card.bottom + self.px(12);
 
+        // Jakosci obrazu: presety jakosci jak w oryginalnym kliencie Medal.
+        let preset_card = Rect::new(area.left, y, area.right, y + self.px(118));
+        self.card(p, preset_card);
+        p.label(
+            self.fonts.subtitle,
+            "Jakość obrazu",
+            Rect::new(
+                preset_card.left + self.px(18),
+                preset_card.top + self.px(10),
+                preset_card.right - self.px(18),
+                preset_card.top + self.px(34),
+            ),
+            palette.text,
+        );
+        let engine = &self.snapshot.engine;
+        let presets: [(&str, &str, &str); 5] = [
+            ("medal", "Medal", "Stały bitrate · zalecany"),
+            ("medium", "Medium", "Słaba jakość · małe pliki"),
+            ("high", "High", "Jak Medal · ostrzejsze"),
+            ("very_high", "Very High", "Wysoka jakość"),
+            ("ultra", "Ultra", "Największa jakość"),
+        ];
+        let col_w = (preset_card.width - self.px(36) - self.px(8) * 4) / 5;
+        let mut x = preset_card.left + self.px(18);
+        for (value, title, desc) in presets {
+            let rect = Rect::new(x, preset_card.top + self.px(42), x + col_w, preset_card.top + self.px(98));
+            let chosen = engine.quality_preset == value;
+            self.button(
+                p,
+                rect,
+                title,
+                Action::SetQualityPreset(String::from(value)),
+                if chosen {
+                    super::widgets::ButtonKind::Primary
+                } else {
+                    super::widgets::ButtonKind::Ghost
+                },
+                true,
+                None,
+            );
+            p.label(
+                self.fonts.small,
+                desc,
+                Rect::new(x, preset_card.top + self.px(100), x + col_w, preset_card.top + self.px(116)),
+                palette.text_muted,
+            );
+            x += col_w + self.px(8);
+        }
+        y = preset_card.bottom + self.px(12);
+
+        // Tryb klatek, zakres kolorow, kodek audio: przełączniki toggle/chips.
+        let toggle_card = Rect::new(area.left, y, area.right, y + self.px(248));
+        self.card(p, toggle_card);
+        p.label(
+            self.fonts.subtitle,
+            "Klatki, kolory i audio",
+            Rect::new(
+                toggle_card.left + self.px(18),
+                toggle_card.top + self.px(10),
+                toggle_card.right - self.px(18),
+                toggle_card.top + self.px(34),
+            ),
+            palette.text,
+        );
+
+        let fps_modes: [(&str, &str); 2] = [("vfr", "Zmienna (VFR)"), ("cfr", "Stała (CFR)")];
+        p.label(
+            self.fonts.small,
+            "Tryb klatek",
+            Rect::new(toggle_card.left + self.px(18), toggle_card.top + self.px(42), toggle_card.left + self.px(150), toggle_card.top + self.px(62)),
+            palette.text_soft,
+        );
+        let mut x = toggle_card.left + self.px(18);
+        for (value, label) in fps_modes {
+            let width = self.px(140);
+            let rect = Rect::new(x, toggle_card.top + self.px(64), x + width, toggle_card.top + self.px(96));
+            let chosen = engine.fps_mode == value;
+            self.button(
+                p,
+                rect,
+                label,
+                Action::SetFpsMode(String::from(value)),
+                if chosen { super::widgets::ButtonKind::Primary } else { super::widgets::ButtonKind::Ghost },
+                true,
+                None,
+            );
+            x += width + self.px(8);
+        }
+
+        let color_modes: [(&str, &str); 2] = [("limited", "Ograniczony"), ("full", "Pelny")];
+        p.label(
+            self.fonts.small,
+            "Zakres kolorów",
+            Rect::new(toggle_card.left + self.px(18), toggle_card.top + self.px(104), toggle_card.left + self.px(150), toggle_card.top + self.px(124)),
+            palette.text_soft,
+        );
+        let mut x = toggle_card.left + self.px(18);
+        for (value, label) in color_modes {
+            let width = self.px(140);
+            let rect = Rect::new(x, toggle_card.top + self.px(126), x + width, toggle_card.top + self.px(158));
+            let chosen = engine.color_range == value;
+            self.button(
+                p,
+                rect,
+                label,
+                Action::SetColorRange(String::from(value)),
+                if chosen { super::widgets::ButtonKind::Primary } else { super::widgets::ButtonKind::Ghost },
+                true,
+                None,
+            );
+            x += width + self.px(8);
+        }
+
+        let audio_codecs: [(&str, &str); 2] = [("opus", "Opus (zalecany)"), ("aac", "AAC")];
+        p.label(
+            self.fonts.small,
+            "Kodek audio",
+            Rect::new(toggle_card.left + self.px(18), toggle_card.top + self.px(166), toggle_card.left + self.px(150), toggle_card.top + self.px(186)),
+            palette.text_soft,
+        );
+        let mut x = toggle_card.left + self.px(18);
+        for (value, label) in audio_codecs {
+            let width = self.px(140);
+            let rect = Rect::new(x, toggle_card.top + self.px(188), x + width, toggle_card.top + self.px(220));
+            let chosen = engine.audio_codec == value;
+            self.button(
+                p,
+                rect,
+                label,
+                Action::SetAudioCodec(String::from(value)),
+                if chosen { super::widgets::ButtonKind::Primary } else { super::widgets::ButtonKind::Ghost },
+                true,
+                None,
+            );
+            x += width + self.px(8);
+        }
+        y = toggle_card.bottom + self.px(12);
+
         let _ = row_h;
         let _ = y;
     }
