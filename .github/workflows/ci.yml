@@ -16,9 +16,6 @@ jobs:
   build:
     name: build + test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    permissions:
-      contents: read
-      issues: write
     strategy:
       fail-fast: false
       matrix:
@@ -60,22 +57,6 @@ jobs:
             tail -n 120 build.log 2>/dev/null || echo "(brak build.log)"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
-      - name: DEBUG log do issue
-        if: failure()
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          {
-            echo "### ❌ debug \`${{ matrix.os }}\` (\`${GITHUB_SHA:0:8}\`)"
-            echo '```'
-            tail -c 20000 build.log 2>/dev/null || echo "(brak build.log)"
-            echo '```'
-          } > debug.md
-          jq -n --rawfile body debug.md '{body: $body}' > debug.json
-          curl -sS -X POST -H "Authorization: Bearer ${GH_TOKEN}" -H "Accept: application/vnd.github+json" \
-            "https://api.github.com/repos/${GITHUB_REPOSITORY}/issues/1/comments" -d @debug.json
-
       - uses: actions/upload-artifact@v4
         if: failure()
         with:

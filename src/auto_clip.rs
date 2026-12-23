@@ -256,7 +256,7 @@ mod tests {
         let mut watcher = Watcher::new(&cfg);
         let now = Instant::now();
         std::fs::write(&path, b"killed first long line\n").unwrap();
-        assert_eq!(watcher.poll(now), Some("Zabicie".to_string()));
+        assert_eq!(watcher.poll(now), None, "pierwsze odkrycie: czytamy od końca");
         // Rotacja: plik skrócił się i ma nową zawartość.
         std::fs::write(&path, b"killed again\n").unwrap();
         assert_eq!(watcher.poll(now), Some("Zabicie".to_string()));
