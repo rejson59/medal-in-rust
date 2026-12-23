@@ -90,10 +90,10 @@ impl App {
             if x + w > limit {
                 break;
             }
-            let action = if index == 2 {
-                Some(Action::ToggleAutoClip)
-            } else {
-                None
+            let action = match index {
+                0 if !running => Some(Action::StartEngine),
+                2 => Some(Action::ToggleAutoClip),
+                _ => None,
             };
             self.status_pill(
                 p,
