@@ -37,7 +37,7 @@ Windows krok po kroku: [`docs/WINDOWS.md`](docs/WINDOWS.md).
 Wydanie robi się tagiem — reszta jest automatyczna:
 
 ```bash
-git tag v1.3.0 && git push origin v1.3.0    # paczka dla 3 systemów + Release
+git tag v1.3.0 && git push origin v1.3.0    # paczka Windows + Release
 ```
 
 To samo ręcznie: **Actions → Release → Run workflow** z polem `tag`. Pakowanie jest
