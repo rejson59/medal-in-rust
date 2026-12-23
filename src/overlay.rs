@@ -8,6 +8,24 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
+/// Żywy stan bufora wyświetlany na grze (tryb trwałego overlayu).
+/// Aplikacja wypełnia go przez [`set_live`], wątek nakładki czyta co 1000 ms.
+#[derive(Clone, Debug)]
+pub struct LiveStatus {
+    /// Czas nagrania (ms) — policzony z `out_time_ms` telemetrii.
+    pub elapsed_ms: u64,
+    /// Aktualny FPS encodera.
+    pub fps: f64,
+    /// Bitrate w kbps.
+    pub bitrate_kbps: u64,
+    /// Długość bufora (ms).
+    pub span_ms: u64,
+    /// Ustawiona długość bufora (s).
+    pub buffer_seconds: f64,
+    /// Gra w fokusie (tytuł okna) — pokazana w overlay jak w Medal.
+    pub game: Option<String>,
+}
+
 /// Rodzaj powiadomienia — dobiera akcent i ikonę.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -145,6 +163,20 @@ pub fn notify_stopped() {
     notify(Kind::Stopped, "Bufor zatrzymany", "Klipy zapisane do tej pory zostają");
 }
 
+/// Aktualizuje żywy stan bufora — pokazuje liczniki (czas, FPS, bitrate,
+/// przebieg) na grze przez [`crate::ui::overlay`]. Wywoływane przez GUI, gdy
+/// bufór działa. Bezoperacyjne na nie-Windows.
+pub fn set_live(status: LiveStatus) {
+    #[cfg(windows)]
+    imp::set_live(status);
+}
+
+/// Wyłącza żywy stan bufora — overlay wchodzi w tryb powiadomień.
+pub fn clear_live() {
+    #[cfg(windows)]
+    imp::clear_live();
+}
+
 #[cfg(windows)]
 pub use crate::ui::overlay::show_and_wait;
 
@@ -168,6 +200,10 @@ mod imp {
     }
 
     pub fn notify(_kind: Kind, _title: String, _detail: String) {}
+
+    pub fn set_live(_status: LiveStatus) {}
+
+    pub fn clear_live() {}
 }
 
 #[cfg(test)]

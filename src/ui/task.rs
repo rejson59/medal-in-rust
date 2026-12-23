@@ -241,6 +241,7 @@ fn parse_status_json(text: &str) -> Result<StatusInfo, String> {
             .and_then(|v| v.as_str())
             .unwrap_or("")
             .to_string(),
+        encoded_ms: num("encoded_ms") as u64,
     })
 }
 

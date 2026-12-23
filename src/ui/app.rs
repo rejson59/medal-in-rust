@@ -1716,6 +1716,22 @@ impl App {
                         },
                     );
                 }
+                // Żywy overlay stanów na grze: podaj dane, gdy bufór działa,
+                // zakryj, gdy nie — overlay pokazuje liczniki zamiast powiadomień.
+                if self.snapshot.running {
+                    if let Some(status) = &self.snapshot.status {
+                        crate::overlay::set_live(crate::overlay::LiveStatus {
+                            elapsed_ms: status.encoded_ms,
+                            fps: status.fps,
+                            bitrate_kbps: status.bitrate_kbps,
+                            span_ms: status.span_ms,
+                            buffer_seconds: self.snapshot.buffer_seconds,
+                            game: self.snapshot.game.clone(),
+                        });
+                    }
+                } else {
+                    crate::overlay::clear_live();
+                }
                 if let Some(error) = &self.snapshot.config_error {
                     self.set_toast(format!("Konfiguracja: {error}"), ToastKind::Error);
                 }

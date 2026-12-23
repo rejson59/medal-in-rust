@@ -15,7 +15,7 @@
 use super::draw::{Fonts, Painter};
 use super::theme;
 use super::win32::{self, Colorref, Hwnd, Lparam, Lresult, Point, Rect, Wparam};
-use crate::overlay::{Corner, Kind};
+use crate::overlay::{Corner, Kind, LiveStatus};
 use std::collections::VecDeque;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
@@ -43,10 +43,15 @@ struct Notice {
     detail: String,
 }
 
+
 static QUEUE: Mutex<VecDeque<Notice>> = Mutex::new(VecDeque::new());
+/// Żywy stan bufora — puste, gdy bufór nie działa.
+static LIVE: Mutex<Option<LiveStatus>> = Mutex::new(None);
 static HWND: AtomicIsize = AtomicIsize::new(0);
 static STARTED: AtomicBool = AtomicBool::new(false);
 static CONFIG: Mutex<Option<(Corner, f32)>> = Mutex::new(None);
+/// Timer do odświeżania żywego overlayu (1000 ms).
+const TIMER_LIVE: usize = 72;
 
 /// Ustawienia z `[overlay]` (róg ekranu, czas widoczności).
 pub fn configure(corner: Corner, seconds: f32) {
@@ -88,6 +93,30 @@ pub fn notify(kind: Kind, title: String, detail: String) {
     }
 }
 
+/// Aktualizuje żywy stan bufora (tryb trwałego overlayu na grze).
+/// Wątek nakładki odświeża dane co 1000 ms i pokazuje kartkę z licznikami,
+/// zamiast chwilowych powiadomień.
+pub fn set_live(status: LiveStatus) {
+    match LIVE.lock() {
+        Ok(mut slot) => *slot = Some(status),
+        Err(_) => return,
+    }
+    ensure_thread();
+    let hwnd = HWND.load(Ordering::Relaxed) as Hwnd;
+    if !hwnd.is_null() {
+        unsafe {
+            win32::PostMessageW(hwnd, WAKE_MESSAGE, 0, 0);
+        }
+    }
+}
+
+/// Wyłącza żywy stan bufora — overlay wchodzi w tryb powiadomień.
+pub fn clear_live() {
+    if let Ok(mut slot) = LIVE.lock() {
+        *slot = None;
+    }
+}
+
 fn ensure_thread() {
     if STARTED.swap(true, Ordering::SeqCst) {
         return;
@@ -103,6 +132,8 @@ fn ensure_thread() {
 
 struct OverlayState {
     notice: Option<Notice>,
+    /// Żywy stan bufora (tryb trwałego overlayu) — ustawiany z `LIVE`.
+    live: Option<LiveStatus>,
     /// 0 = wejście, 1 = widoczne, 2 = wyjście.
     phase: u8,
     alpha: i32,
@@ -121,8 +152,10 @@ impl OverlayState {
             .ok()
             .and_then(|slot| *slot)
             .unwrap_or((Corner::BottomLeft, 4.0));
+        let live = LIVE.lock().ok().and_then(|slot| *slot);
         OverlayState {
             notice: None,
+            live,
             phase: 0,
             alpha: 0,
             ticks: 0,
@@ -237,6 +270,10 @@ unsafe extern "system" fn wnd_proc(hwnd: Hwnd, msg: u32, wparam: Wparam, lparam:
             tick(hwnd);
             0
         }
+        win32::WM_TIMER if wparam == TIMER_LIVE => {
+            live_tick(hwnd);
+            0
+        }
         win32::WM_PAINT => {
             paint_now(hwnd);
             0
@@ -264,22 +301,42 @@ unsafe fn state_of(hwnd: Hwnd) -> Option<&'static mut OverlayState> {
 }
 
 /// Nowe powiadomienie: ustaw rozmiar według DPI, pokaż i zacznij animację.
+/// W trybie żywego overlayu (bufor działa) pokazuje kartkę z licznikami
+/// zamiast/oraz chwilowe powiadomienia — żywy stan ma wysoki priorytet.
 unsafe fn handle_wake(hwnd: Hwnd) {
     let Some(state) = state_of(hwnd) else { return };
     if state.notice.is_some() {
         // Rysowanie trwa — kolejka poczeka do końca animacji.
         return;
     }
-    let next = QUEUE.lock().ok().and_then(|mut queue| queue.pop_front());
-    let Some(notice) = next else {
-        win32::ShowWindow(hwnd, win32::SW_HIDE);
-        return;
+    // Żywy stan bufora ma wysoki priorytet: pokazujemy kartkę z licznikami,
+    // nawet gdy w kolejce powiadomień nie ma nic (bufor działa w tle).
+    let live = LIVE.lock().ok().and_then(|slot| *slot);
+    let notice = QUEUE.lock().ok().and_then(|mut queue| queue.pop_front());
+
+    let (notice, live) = match (notice, live) {
+        (Some(n), _) => (Some(n), None),
+        (None, Some(l)) => (None, Some(l)),
+        (None, None) => {
+            state.live = None;
+            win32::KillTimer(hwnd, TIMER_LIVE);
+            win32::ShowWindow(hwnd, win32::SW_HIDE);
+            return;
+        }
     };
+
     state.refresh_config();
-    state.notice = Some(notice);
-    state.phase = 0;
-    state.alpha = 0;
-    state.ticks = 0;
+    // Jeśli żywy overlay już jest widoczny (alpha na maks), nie restartujemy
+    // animacji — tylko odświeżamy dane, żeby liczniki nie migotały na każdym
+    // snapshotcie.
+    let already_live = state.live.is_some() && state.alpha >= ALPHA_MAX && state.phase == 1;
+    state.live = live;
+    state.notice = notice;
+    if !already_live {
+        state.phase = 0;
+        state.alpha = 0;
+        state.ticks = 0;
+    }
     state.hold_ticks = ((state.seconds * 1000.0) / FRAME_MS as f32).round() as u32;
 
     let dpi = win32::GetDpiForWindow(hwnd);
@@ -304,17 +361,46 @@ unsafe fn handle_wake(hwnd: Hwnd) {
     );
     win32::SetLayeredWindowAttributes(hwnd, 0, 0, win32::LWA_ALPHA);
     win32::ShowWindow(hwnd, win32::SW_SHOWNOACTIVATE);
-    win32::SetTimer(hwnd, TIMER_ANIM, FRAME_MS, std::ptr::null());
+    if !already_live {
+        win32::SetTimer(hwnd, TIMER_ANIM, FRAME_MS, std::ptr::null());
+    }
+    if state.live.is_some() {
+        // Żywy overlay: odśwież liczniki co sekundę, a nie tylko animację wejścia.
+        win32::SetTimer(hwnd, TIMER_LIVE, 1000, std::ptr::null());
+        if already_live {
+            state.alpha = ALPHA_MAX;
+            win32::SetLayeredWindowAttributes(hwnd, 0, ALPHA_MAX as u8, win32::LWA_ALPHA);
+        }
+    }
+    win32::InvalidateRect(hwnd, std::ptr::null(), 0);
+}
+
+/// Odświeża żywy stan bufora: czyta aktualne dane i wywołuje przerysowanie.
+/// Timer 1000 ms odpowiada za żywy licznik czasu/FPS na grze.
+unsafe fn live_tick(hwnd: Hwnd) {
+    let Some(state) = state_of(hwnd) else { return };
+    if state.live.is_none() {
+        win32::KillTimer(hwnd, TIMER_LIVE);
+        return;
+    }
+    if let Ok(slot) = LIVE.lock() {
+        if let Some(status) = *slot {
+            state.live = Some(status);
+        }
+    }
     win32::InvalidateRect(hwnd, std::ptr::null(), 0);
 }
 
 /// Jeden krok animacji: wejście → trzymanie → wyjście.
+/// W trybie żywego overlayu (`state.live.is_some()`) po wejściu okno pozostaje
+/// widoczne bez fazy wyjścia — żywy licznik odświeża się przez `TIMER_LIVE`.
 unsafe fn tick(hwnd: Hwnd) {
     let Some(state) = state_of(hwnd) else { return };
-    if state.notice.is_none() {
+    if state.notice.is_none() && state.live.is_none() {
         win32::KillTimer(hwnd, TIMER_ANIM);
         return;
     }
+    let live = state.live.is_some();
     match state.phase {
         0 => {
             state.alpha = (state.alpha + ALPHA_IN).min(ALPHA_MAX);
@@ -325,6 +411,13 @@ unsafe fn tick(hwnd: Hwnd) {
         }
         1 => {
             state.ticks = state.ticks.saturating_add(1);
+            // Żywy overlay: po wejściu zostaje widoczny — bez wyjścia.
+            if live {
+                state.alpha = ALPHA_MAX;
+                win32::SetLayeredWindowAttributes(hwnd, 0, ALPHA_MAX as u8, win32::LWA_ALPHA);
+                win32::InvalidateRect(hwnd, std::ptr::null(), 0);
+                return;
+            }
             if state.ticks >= state.hold_ticks {
                 state.phase = 2;
             }
@@ -389,9 +482,145 @@ unsafe fn geometry(hwnd: Hwnd, scale: f32, corner: Corner) -> (i32, i32, i32, i3
     (x, y, width, height)
 }
 
+/// Rysowanie żywego overlayu stanów bufora: licznik czasu, FPS, bitrate
+/// i pasek przebiegu bufora. Wywoływane z [`paint_now`] gdy `state.live` jest
+/// ustawione (bufor działa) — zamiast powiadomienia.
+unsafe fn paint_live(state: &mut OverlayState, hwnd: Hwnd, live: &LiveStatus) {
+    let mut client = Rect::default();
+    win32::GetClientRect(hwnd, &mut client);
+    let width = client.width();
+    let height = client.height();
+    if width <= 0 || height <= 0 {
+        return;
+    }
+
+    let hdc = win32::GetDC(hwnd);
+    if hdc.is_null() {
+        return;
+    }
+    let memory = win32::CreateCompatibleDC(hdc);
+    let bitmap = win32::CreateCompatibleBitmap(hdc, width, height);
+    let old = win32::SelectObject(memory, bitmap);
+    let scale = state.scale;
+    let palette = theme::dark();
+    let fonts = state.fonts();
+
+    let mut painter = Painter::new(memory, scale, palette);
+    let full = Rect::new(0, 0, width, height);
+    painter.fill(full, palette.window);
+    painter.card(full.inset(0, 0), (12.0 * scale).round() as i32, palette.surface, palette.border);
+
+    // Pionowy akcent przy lewej krawędzi (nagrywanie).
+    let bar_w = (3.0 * scale).round() as i32;
+    let pad = (14.0 * scale).round() as i32;
+    painter.round_fill(
+        Rect::new(0, pad, bar_w, height - pad),
+        bar_w / 2,
+        palette.accent,
+    );
+
+    // Kropka „nagrywanie” w akcencie.
+    let dot_x = (24.0 * scale).round() as i32 + bar_w;
+    let dot_y = (30.0 * scale).round() as i32;
+    painter.dot(Point { x: dot_x, y: dot_y }, (4.0 * scale).round() as i32, palette.accent);
+
+    let text_left = dot_x + (16.0 * scale).round() as i32;
+    let right_pad = (16.0 * scale).round() as i32;
+    let text_width = width - text_left - right_pad;
+
+    // Tytuł gry (jeśli znana) — jak Medal.
+    if let Some(game) = &live.game {
+        if !game.trim().is_empty() {
+            painter.label(
+                fonts.body_strong,
+                game.trim(),
+                Rect::new(text_left, (14.0 * scale).round() as i32, text_left + text_width, (14.0 * scale).round() as i32 + (20.0 * scale).round() as i32),
+                palette.text,
+            );
+        }
+    }
+
+    // Licznik czasu (duży, mono) po lewej; FPS + bitrate po prawej.
+    let clock_y = if live.game.is_some() { (38.0 * scale).round() as i32 } else { (14.0 * scale).round() as i32 };
+    let clock = format_clock(live.elapsed_ms);
+    painter.label(
+        fonts.mono,
+        &clock,
+        Rect::new(text_left, clock_y, text_left + text_width, clock_y + (24.0 * scale).round() as i32),
+        palette.accent,
+    );
+
+    let tele_y = clock_y + (26.0 * scale).round() as i32;
+    let tele = format!("{} fps · {} kbps", live.fps.round() as u64, live.bitrate_kbps);
+    painter.label_right(
+        fonts.mono,
+        &tele,
+        Rect::new(text_left, tele_y, width - right_pad, tele_y + (18.0 * scale).round() as i32),
+        palette.text_soft,
+    );
+
+    // Pasek przebiegu bufora na dole kartki.
+    let bar_y = height - (18.0 * scale).round() as i32;
+    let bar_left = (14.0 * scale).round() as i32 + bar_w;
+    let bar_right = width - right_pad;
+    let bar_w_len = (bar_right - bar_left).max(0);
+    let radius = (3.0 * scale).round() as i32;
+    // Tło paska.
+    painter.round_fill(
+        Rect::new(bar_left, bar_y, bar_left + bar_w_len, bar_y + (4.0 * scale).round() as i32),
+        radius,
+        palette.border_strong,
+    );
+    // Wypełnienie: przebieg bufora = zajęte / założona długość.
+    if live.span_ms > 0 {
+        let total = live.span_ms;
+        let used = live.elapsed_ms.min(total);
+        let frac = (used as f64 / total as f64).clamp(0.0, 1.0);
+        let fill_w = ((bar_w_len as f64 * frac) as i32).max(radius * 2);
+        if fill_w > 0 {
+            painter.round_fill(
+                Rect::new(bar_left, bar_y, bar_left + fill_w, bar_y + (4.0 * scale).round() as i32),
+                radius,
+                palette.accent,
+            );
+        }
+    }
+
+    // Podpis firmowy w prawym dolnym rogu.
+    painter.label_right(
+        fonts.small,
+        "medal",
+        Rect::new(text_left, height - (24.0 * scale).round() as i32, width - right_pad, height - (8.0 * scale).round() as i32),
+        palette.border_strong,
+    );
+
+    win32::BitBlt(hdc, 0, 0, width, height, memory, 0, 0, 0x00CC_0020);
+    painter.destroy();
+    win32::SelectObject(memory, old);
+    win32::DeleteObject(bitmap);
+    win32::DeleteDC(memory);
+    win32::ReleaseDC(hwnd, hdc);
+}
+
+/// Formatuje czas nagrania jako `mm:ss`.
+fn format_clock(ms: u64) -> String {
+    let total = ms / 1000;
+    let minutes = total / 60;
+    let seconds = total % 60;
+    format!("{:02}:{:02}", minutes, seconds)
+}
+
 /// Rysowanie karty: akcent, tytuł, szczegóły i znak firmowy.
+/// W trybie żywego overlayu (`state.live.is_some()`) rysuje liczniki bufora
+/// (czas, FPS, bitrate, przebieg) — zamiast powiadomienia.
 unsafe fn paint_now(hwnd: Hwnd) {
     let Some(state) = state_of(hwnd) else { return };
+
+    // Żywy stan bufora ma priorytet — pokazujemy liczniki.
+    if let Some(live) = state.live.as_ref() {
+        paint_live(state, hwnd, live);
+        return;
+    }
     let Some(notice) = state.notice.as_ref() else { return };
     let kind = notice.kind;
     let title = notice.title.clone();
