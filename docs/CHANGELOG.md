@@ -23,6 +23,9 @@ Windows i paczkę z plikami `.sha256` w
   eksporcie wycinka.
 - **Poprawa wyglądu w stronę Medala**: plakietki stanu na pasku tytułu oraz
   aktywna ikona w limonkowej ramce zamiast pełnego wypełnienia.
+- **Auto-klip z okna**: włącznik „Auto-klip ON/OFF” na pasku tytułu i na stronie
+  „Gry” oraz wybór długości klipu (15/30/60 s); ustawienia zapisują się do
+  `medal.toml`, obserwowanie logu startuje z buforem.
 
 ## [1.9.3] — 2026-12-19
 

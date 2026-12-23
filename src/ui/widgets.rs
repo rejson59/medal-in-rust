@@ -365,13 +365,25 @@ impl App {
     }
 
     /// Plakietka stanu w górnym pasku (styl Medal: kropka + krótki status).
-    pub fn status_pill(&mut self, p: &mut Painter, rect: Rect, text: &str, active: bool) {
+    /// Z `action` staje się klikalna i reaguje na najechanie.
+    pub fn status_pill(
+        &mut self,
+        p: &mut Painter,
+        rect: Rect,
+        text: &str,
+        active: bool,
+        action: Option<Action>,
+    ) {
         let palette = self.palette;
+        let hover = action
+            .map(|action| ease(self.hit(rect, action, true)))
+            .unwrap_or(0.0);
         let (fg, bg, dot) = if active {
             (palette.text, palette.accent_soft, palette.success)
         } else {
             (palette.text_muted, palette.surface_alt, palette.text_muted)
         };
+        let bg = theme::mix(bg, palette.hover, hover);
         p.round_fill(rect, rect.height() / 2, bg);
         let dot_x = rect.left + self.px(11);
         p.dot(

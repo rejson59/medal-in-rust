@@ -85,12 +85,23 @@ impl App {
         let pill_y = bar.top + (height - pill_h) / 2;
         let mut x = version_rect.left + p.text_width(self.fonts.small, &version) + self.px(16);
         let limit = minimize.left - self.px(12);
-        for (text, active) in pills {
+        for (index, (text, active)) in pills.into_iter().enumerate() {
             let w = p.text_width(self.fonts.small, &text) + self.px(34);
             if x + w > limit {
                 break;
             }
-            self.status_pill(p, Rect::new(x, pill_y, x + w, pill_y + pill_h), &text, active);
+            let action = if index == 2 {
+                Some(Action::ToggleAutoClip)
+            } else {
+                None
+            };
+            self.status_pill(
+                p,
+                Rect::new(x, pill_y, x + w, pill_y + pill_h),
+                &text,
+                active,
+                action,
+            );
             x += w + self.px(8);
         }
 
@@ -483,8 +494,104 @@ impl App {
         );
         self.toggle(p, toggle, detect, Action::ToggleGameDetect);
 
+        // Auto-klip: przełącznik z paska tytułu + ustawienia w jednym miejscu.
+        let auto_card = Rect::new(
+            area.left,
+            card.bottom + self.px(12),
+            area.right,
+            card.bottom + self.px(124),
+        );
+        self.card(p, auto_card);
+        let auto_on = self.snapshot.engine.auto_clip_enabled;
+        p.label(
+            self.fonts.body_strong,
+            "Auto-klip z logu gry",
+            Rect::new(
+                auto_card.left + self.px(16),
+                auto_card.top + self.px(12),
+                auto_card.right - self.px(140),
+                auto_card.top + self.px(34),
+            ),
+            palette.text,
+        );
+        p.label(
+            self.fonts.small,
+            "Gdy w logu gry pojawi się zabicie, zapisuje ostatnie sekundy — bez naciskania F8.",
+            Rect::new(
+                auto_card.left + self.px(16),
+                auto_card.top + self.px(36),
+                auto_card.right - self.px(140),
+                auto_card.top + self.px(58),
+            ),
+            palette.text_muted,
+        );
+        self.toggle(
+            p,
+            Rect::new(
+                auto_card.right - self.px(72),
+                auto_card.top + self.px(18),
+                auto_card.right - self.px(16),
+                auto_card.top + self.px(50),
+            ),
+            auto_on,
+            Action::ToggleAutoClip,
+        );
+        let mut ax = auto_card.left + self.px(16);
+        let row_y = auto_card.top + self.px(68);
+        let row_h = self.px(28);
+        p.label(
+            self.fonts.small,
+            "Długość klipu:",
+            Rect::new(ax, row_y, ax + self.px(92), row_y + row_h),
+            palette.text_soft,
+        );
+        ax += self.px(96);
+        for seconds in [15.0, 30.0, 60.0] {
+            let label = format!("{:.0} s", seconds);
+            let width = p.text_width(self.fonts.small, &label) + self.px(24);
+            self.button(
+                p,
+                Rect::new(ax, row_y, ax + width, row_y + row_h),
+                &label,
+                Action::SetAutoClipSeconds(seconds),
+                if (self.snapshot.engine.auto_clip_seconds - seconds).abs() < 0.1 {
+                    super::widgets::ButtonKind::Primary
+                } else {
+                    super::widgets::ButtonKind::Ghost
+                },
+                true,
+                None,
+            );
+            ax += width + self.px(8);
+        }
+        let log_hint = if self.snapshot.engine.auto_clip_log.trim().is_empty() {
+            "Log gry: ustaw auto_clip.log w medal.toml"
+        } else {
+            "Log gry: ustawiony w medal.toml"
+        };
+        p.label(
+            self.fonts.small,
+            log_hint,
+            Rect::new(ax + self.px(8), row_y, auto_card.right - self.px(140), row_y + row_h),
+            palette.text_muted,
+        );
+        self.button(
+            p,
+            Rect::new(
+                auto_card.right - self.px(132),
+                row_y,
+                auto_card.right - self.px(16),
+                row_y + row_h,
+            ),
+            "Konfiguracja",
+            Action::OpenConfigFile,
+            super::widgets::ButtonKind::Ghost,
+            true,
+            None,
+        );
+
         // Nagłówek listy profili + dodawanie gry z fokusu.
-        let list_top = card.bottom + self.px(18);
+        let list_top = auto_card.bottom + self.px(18);
         let header = Rect::new(area.left, list_top, area.right, list_top + self.px(34));
         p.label(
             self.fonts.subtitle,

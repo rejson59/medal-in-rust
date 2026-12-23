@@ -256,6 +256,10 @@ pub enum Action {
     OpenEngineLog,
     /// Włącz/wyłącz branie nazwy gry z okna foreground (`share.game_detect`).
     ToggleGameDetect,
+    /// Włącz/wyłącz automatyczne zapisywanie klipów z logu gry.
+    ToggleAutoClip,
+    /// Długość klipu przy auto-cięciu (15 / 30 / 60 s).
+    SetAutoClipSeconds(f64),
     /// Dodaj profil dla gry, która ma teraz fokus.
     AddGameProfile,
     /// Wybierz preset jakości obrazu (medal/medium/high/very_high/ultra).
@@ -1433,6 +1437,39 @@ impl App {
                             } else {
                                 "Nazwa klipu będzie z daty i godziny."
                             },
+                            ToastKind::Success,
+                        );
+                        task::refresh(&self.bus);
+                    }
+                    Err(error) => self.set_toast(error, ToastKind::Error),
+                }
+            }
+            Action::ToggleAutoClip => {
+                let enabled = !self.snapshot.engine.auto_clip_enabled;
+                match task::edit_engine_config(|cfg| cfg.auto_clip_enabled = enabled) {
+                    Ok(cfg) => {
+                        self.snapshot.engine = cfg;
+                        let hint = if enabled {
+                            if self.snapshot.running {
+                                "Auto-klip włączony — zacznie działać po restarcie bufora."
+                            } else {
+                                "Auto-klip włączony — uruchom bufor, by zaczął obserwować log gry."
+                            }
+                        } else {
+                            "Auto-klip wyłączony."
+                        };
+                        self.set_toast(hint, ToastKind::Success);
+                        task::refresh(&self.bus);
+                    }
+                    Err(error) => self.set_toast(error, ToastKind::Error),
+                }
+            }
+            Action::SetAutoClipSeconds(seconds) => {
+                match task::edit_engine_config(|cfg| cfg.auto_clip_seconds = seconds) {
+                    Ok(cfg) => {
+                        self.snapshot.engine = cfg;
+                        self.set_toast(
+                            format!("Auto-klip: {:.0} s klipu po wykrytym zdarzeniu.", seconds),
                             ToastKind::Success,
                         );
                         task::refresh(&self.bus);
