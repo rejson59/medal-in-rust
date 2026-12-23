@@ -1050,9 +1050,10 @@ fn add_audio_input(a: &mut Args, device: &str) -> bool {
     }
     #[cfg(windows)]
     {
-        a.pair("-f", "dshow");
-        a.pair("-audio_buffer_size", "50");
-        a.pair("-i", format!("audio={}", device));
+        // WASAPI: `loopback` = systemowy dźwięk gry, nazwa urządzenia = mikrofon.
+        // Natywne na Windows, bez wirtualnych kabli audio.
+        a.pair("-f", "wasapi");
+        a.pair("-i", device);
         true
     }
     #[cfg(all(unix, not(target_os = "macos")))]

@@ -79,13 +79,16 @@ pub fn devices(ff: &Ffmpeg) -> Vec<AudioDevice> {
 
 #[cfg(windows)]
 fn platform_devices(ff: &Ffmpeg) -> Vec<AudioDevice> {
+    // WASAPI to natywne źródło audio Windows — dla systemowego dźwięku gry
+    // służy nam `loopback` (brak potrzeby wirtualnych kabli: Stereo Mix/VB-Cable).
+    // Enumerujemy tu urządzenia wejściowe (mikrofony/line-in).
     let output = match Command::new(&ff.path)
         .args([
             "-hide_banner",
             "-list_devices",
             "true",
             "-f",
-            "dshow",
+            "wasapi",
             "-i",
             "dummy",
         ])
@@ -94,7 +97,7 @@ fn platform_devices(ff: &Ffmpeg) -> Vec<AudioDevice> {
         Ok(output) => output,
         Err(_) => return Vec::new(),
     };
-    parse_dshow_audio(&String::from_utf8_lossy(&output.stderr))
+    parse_wasapi_audio(&String::from_utf8_lossy(&output.stderr))
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
@@ -129,6 +132,54 @@ fn platform_devices(ff: &Ffmpeg) -> Vec<AudioDevice> {
         Err(_) => return Vec::new(),
     };
     parse_avfoundation_audio(&String::from_utf8_lossy(&output.stderr))
+}
+
+/// Parses `ffmpeg -list_devices true -f wasapi -i dummy`.
+/// Format: `[wasapi @ 0x...] AVDeviceInfoList:` następnie po jednej wstęgi
+/// `[0] "Nazwa urządzenia"`. WASAPI enumeruje urządzenia wejściowe (mikrofony,
+/// line-in); systemowy dźwięk gry jest zdobywany osobno przez `loopback`.
+pub fn parse_wasapi_audio(text: &str) -> Vec<AudioDevice> {
+    let mut out: Vec<AudioDevice> = Vec::new();
+    let mut in_list = false;
+    for line in text.lines() {
+        if line.contains("AVDeviceInfoList") {
+            in_list = true;
+            continue;
+        }
+        if !in_list {
+            continue;
+        }
+        // Wstęga `[0] "Nazwa"` — brak liczby to koniec listy.
+        let Some(name) = bracketed_wasapi(line) else {
+            continue;
+        };
+        if out.iter().any(|d| d.name == name) {
+            continue;
+        }
+        let kind = classify(&name);
+        out.push(AudioDevice::new(name, kind));
+    }
+    out
+}
+
+/// `[0] "Microphone (Realtek Audio)"` -> `"Microphone (Realtek Audio)"`.
+fn bracketed_wasapi(line: &str) -> Option<String> {
+    let open = line.find('[')?;
+    let close = line.find(']')?;
+    let rest = &line[close + 1..];
+    let Some(q) = rest.find('"') else {
+        return None;
+    };
+    let after = &rest[q + 1..];
+    let Some(end) = after.find('"') else {
+        return None;
+    };
+    let name = after[..end].trim();
+    if name.is_empty() {
+        None
+    } else {
+        Some(name.to_string())
+    }
 }
 
 /// Parses `ffmpeg -list_devices true -f dshow -i dummy`.
@@ -311,10 +362,10 @@ fn auto_system(list: &[AudioDevice]) -> Option<String> {
     }
     #[cfg(not(all(unix, not(target_os = "macos"))))]
     {
-        // Windows needs a loopback device (virtual-audio-capturer, Stereo Mix,
-        // VB-Cable...) — if none is installed, fall back to the microphone so
-        // clips are not silent.
-        first_of(list, DeviceKind::Mic)
+        // Windows: WASAPI `loopback` nagrywa systemowy dziewięk gry natywnie —
+        // bez wirtualnych kabli (Stereo Mix, VB-Cable, virtual-audio-capturer).
+        // To odpowiednik loopback'u klienta Medal na Windows.
+        Some(String::from("loopback"))
     }
 }
 
@@ -349,6 +400,26 @@ mod tests {
         );
         assert_eq!(classify("Microphone (USB Audio)"), DeviceKind::Mic);
         assert_eq!(classify("BlackHole 2ch"), DeviceKind::System);
+    }
+
+    #[test]
+    fn parses_wasapi_listing() {
+        let text = concat!(
+            "[wasapi @ 000001] AVDeviceInfoList:\n",
+            "[wasapi @ 000001]  [0] \"Microphone (Realtek Audio)\"\n",
+            "[wasapi @ 000001]  [1] \"Microphone (USB Audio)\"\n",
+        );
+        let devices = parse_wasapi_audio(text);
+        assert_eq!(devices.len(), 2);
+        assert_eq!(devices[0].name, "Microphone (Realtek Audio)");
+        assert_eq!(devices[0].kind, DeviceKind::Mic);
+        assert_eq!(devices[1].name, "Microphone (USB Audio)");
+    }
+
+    #[test]
+    fn wasapi_loopback_is_system_audio() {
+        // `loopback` to natywne źródło systemowego dźwięku WASAPI (jak Medal).
+        assert_eq!(classify("loopback"), DeviceKind::System);
     }
 
     #[test]
