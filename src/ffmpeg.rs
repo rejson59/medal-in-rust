@@ -968,7 +968,6 @@ fn volume_filter(label: &str, volume: f32, tag: &str) -> Option<String> {
 fn add_video_input(a: &mut Args, cfg: &Config, backend: Backend) {
     match backend {
         Backend::Ddagrab => {
-            a.pair("-thread_queue_size", "2048");
             a.pair("-f", "lavfi");
             a.pair(
                 "-i",
@@ -981,7 +980,6 @@ fn add_video_input(a: &mut Args, cfg: &Config, backend: Backend) {
             );
         }
         Backend::Gdigrab => {
-            a.pair("-thread_queue_size", "2048");
             a.pair("-f", "gdigrab");
             a.pair("-framerate", cfg.fps.to_string());
             a.pair("-draw_mouse", cursor_flag(cfg));
@@ -993,7 +991,6 @@ fn add_video_input(a: &mut Args, cfg: &Config, backend: Backend) {
             a.pair("-i", "desktop");
         }
         Backend::X11Grab => {
-            a.pair("-thread_queue_size", "2048");
             a.pair("-f", "x11grab");
             a.pair("-framerate", cfg.fps.to_string());
             a.pair("-draw_mouse", cursor_flag(cfg));
@@ -1009,21 +1006,18 @@ fn add_video_input(a: &mut Args, cfg: &Config, backend: Backend) {
             );
         }
         Backend::Kmsgrab => {
-            a.pair("-thread_queue_size", "2048");
             a.pair("-device", cfg.drm_device.clone());
             a.pair("-f", "kmsgrab");
             a.pair("-framerate", cfg.fps.to_string());
             a.pair("-i", "-");
         }
         Backend::AvFoundation => {
-            a.pair("-thread_queue_size", "2048");
             a.pair("-f", "avfoundation");
             a.pair("-framerate", cfg.fps.to_string());
             a.pair("-capture_cursor", cursor_flag(cfg));
             a.pair("-i", format!("{}:none", cfg.monitor));
         }
         Backend::Pipe => {
-            a.pair("-thread_queue_size", "2048");
             a.pair("-f", "rawvideo");
             a.pair("-pix_fmt", cfg.pipe_format.clone());
             a.pair("-video_size", format!("{}x{}", cfg.width, cfg.height));
@@ -1031,7 +1025,6 @@ fn add_video_input(a: &mut Args, cfg: &Config, backend: Backend) {
             a.pair("-i", "pipe:0");
         }
         Backend::Custom => {
-            a.pair("-thread_queue_size", "2048");
             for token in split_args(&cfg.custom_args) {
                 a.a(token);
             }
@@ -1055,7 +1048,6 @@ fn add_audio_input(a: &mut Args, device: &str) -> bool {
     if device.is_empty() {
         return false;
     }
-    a.pair("-thread_queue_size", "1024");
     #[cfg(windows)]
     {
         a.pair("-f", "dshow");
@@ -1316,6 +1308,10 @@ pub fn build_plan(
     a.pair("-fps_mode", plan_cfg.fps_mode.as_str());
 
     // ---- muxer: fragmented MP4 on stdout -----------------------------------
+    // -thread_queue_size to opcja MUXRERA (wyjscia), a nie wejscia — musi
+    // trafiac przed plikiem wyjsciowym, inaczej FFmpeg odrzuca ja:
+    // "cannot be applied to input url ...".
+    a.pair("-thread_queue_size", "2048");
     a.pair("-movflags", "+frag_keyframe+empty_moov+default_base_moof");
     a.pair("-flush_packets", "1");
     a.pair("-f", "mp4");
@@ -1451,6 +1447,35 @@ mod tests {
             split_args("-f lavfi -i \"testsrc2=size=800x600\""),
             vec!["-f", "lavfi", "-i", "testsrc2=size=800x600"]
         );
+    }
+
+    #[test]
+    fn thread_queue_size_is_output_option_not_input() {
+        // -thread_queue_size to opcja MUXRERA (wyjscia). Jesli wstawimy ja
+        // przed -i, FFmpeg odrzuca: "cannot be applied to input url ...".
+        // Sprawdzamy, ze trafi do sekcji wyjsciowej, czyli za -i.
+        let ff = Ffmpeg {
+            path: std::path::PathBuf::from("ffmpeg"),
+            version: String::from("test"),
+            encoders: vec![String::from("libx264")],
+            verified: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
+        };
+        let cfg = Config::default();
+        let plan = build_plan(&cfg, &ff, Some(EncoderKind::X264), Some(Backend::Ddagrab))
+            .expect("plan dla Ddagrab + x264");
+        let args = &plan.args;
+        let input_pos = args.iter().position(|x| x == "-i").expect("ma -i");
+        let tqs_pos = args
+            .iter()
+            .position(|x| x == "-thread_queue_size")
+            .expect("ma -thread_queue_size");
+        assert!(
+            tqs_pos > input_pos,
+            "-thread_queue_size musi byc za -i (opcja wyjscia), ale jest na miejscu {}",
+            tqs_pos
+        );
+        // Nie ma tego przed wejściem.
+        assert!(!args.iter().take(input_pos).any(|x| x == "-thread_queue_size"));
     }
 
     #[test]
