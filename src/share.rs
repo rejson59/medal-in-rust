@@ -500,9 +500,7 @@ pub fn trim_args(
         args.push(format!("{:.3}", duration));
     }
     if opts.mute_audio {
-        args.push("-map".into());
-        args.push("0:v:0".into());
-        args.push("-an".into());
+        args.extend(["-map", "0:v:0", "-an"].into_iter().map(String::from));
     } else {
         // Przy osobnych ścieżkach pierwsza to gra, druga to mikrofon.
         if opts.mute_mic {
@@ -513,9 +511,11 @@ pub fn trim_args(
         if opts.precise {
             args.extend(video_args.iter().cloned());
             args.extend(["-c:a", "copy"].into_iter().map(String::from));
-        } else {
-            args.extend(["-c", "copy"].into_iter().map(String::from));
         }
+    }
+    // Bez jawnego `-c` FFmpeg re-kodowałby domyślnym koderem — szybki tryb musi kopiować.
+    if !opts.precise {
+        args.extend(["-c", "copy"].into_iter().map(String::from));
     }
     args.extend(["-movflags", "+faststart"].into_iter().map(String::from));
     args
@@ -945,6 +945,7 @@ mod tests {
             Path::new("in.mp4"),
         );
         assert!(muted.contains(&String::from("-an")));
+        assert!(muted.windows(2).any(|w| w[0] == "-c" && w[1] == "copy"));
         assert!(!muted.contains(&String::from("-ss")));
     }
 }
