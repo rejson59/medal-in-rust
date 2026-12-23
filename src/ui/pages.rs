@@ -104,6 +104,22 @@ impl App {
             );
             x += w + self.px(8);
         }
+        // Gdy bufor działa: „Zapisz F8” zawsze pod ręką, niezależnie od strony.
+        if running {
+            let label = "Zapisz F8";
+            let save_w = p.text_width(self.fonts.small, label) + self.px(42);
+            if x + save_w <= limit {
+                self.button(
+                    p,
+                    Rect::new(x, pill_y, x + save_w, pill_y + pill_h),
+                    label,
+                    Action::Save,
+                    super::widgets::ButtonKind::Primary,
+                    true,
+                    Some(Icon::Save),
+                );
+            }
+        }
 
         self.caption_button(p, minimize, Icon::Minimize, Action::Minimize);
         let maximized = unsafe { win32::IsZoomed(self.hwnd) != 0 };
