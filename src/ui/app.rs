@@ -1080,14 +1080,6 @@ impl App {
                 let _ = std::fs::create_dir_all(&dir);
                 win32::open_path(&dir);
             }
-            Action::OpenEngineLog => {
-                let path = paths::logs_dir().join("medal-engine.log");
-                if path.exists() {
-                    win32::open_path(&path);
-                } else {
-                    self.set_toast("Silnik nie zapisał jeszcze logu.", ToastKind::Info);
-                }
-            }
             Action::OpenConfigFile => {
                 let path = paths::settings_file();
                 if !path.exists() {

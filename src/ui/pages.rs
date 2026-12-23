@@ -2059,7 +2059,7 @@ impl App {
             ("very_high", "Very High", "Wysoka jakość"),
             ("ultra", "Ultra", "Największa jakość"),
         ];
-        let col_w = (preset_card.width - self.px(36) - self.px(8) * 4) / 5;
+        let col_w = (preset_card.width() - self.px(36) - self.px(8) * 4) / 5;
         let mut x = preset_card.left + self.px(18);
         for (value, title, desc) in presets {
             let rect = Rect::new(x, preset_card.top + self.px(42), x + col_w, preset_card.top + self.px(98));
