@@ -20,8 +20,13 @@ use self::json::Json;
 /// Wersja tej kompilacji (z `Cargo.toml`, wstawiona przez `build.rs`).
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// Domyślne źródło aktualizacji: najnowsze wydanie na GitHubie.
-pub const DEFAULT_SOURCE: &str = "https://api.github.com/repos/rejson59/medal-in-rust/releases/latest";
+/// Domyślne źródło aktualizacji: manifest `update.json` na głównej gałąży repo.
+/// Sprawdzamy plik bezpośrednio z repo — bez czekania na ręcznie tworzone
+/// wydanie (release). Manifest aktualizowany jest przez CI przy każdym push
+/// na `main`, więc nowa wersja jest dostępna za moment, bez konieczności
+/// wydawania tagu/release.
+pub const DEFAULT_SOURCE: &str =
+    "https://raw.githubusercontent.com/rejson59/medal-in-rust/main/update.json";
 
 // --------------------------------------------------------------------- JSON
 
@@ -1238,6 +1243,23 @@ mod tests {
         assert_eq!(release.version, "1.7.2");
         assert_eq!(release.download_url.as_deref(), Some("https://x/1.7.2.exe"));
         assert_eq!(release.size, Some(42));
+    }
+
+    #[test]
+    fn reads_repo_manifest_with_sha256() {
+        // Format manifestu `update.json` na głównej gałąży: prosty obiekt
+        // (nie tablica wydań), z adresem pobierania z repo, sumą i rozmiarem.
+        let manifest = r#"{\"version\": \"1.10.0\", \"download_url\": \"https://raw.githubusercontent.com/rejson59/medal-in-rust/main/updates/medal-desktop-setup.exe\", \"download_name\": \"medal-desktop-setup.exe\", \"size\": 651623, \"sha256\": \"abc123def456\", \"notes\": \"szybsze sprawdzanie z repo\"}"#;
+        let release = parse_release(manifest).expect("manifest repo");
+        assert_eq!(release.version, "1.10.0");
+        assert_eq!(
+            release.download_url.as_deref(),
+            Some("https://raw.githubusercontent.com/rejson59/medal-in-rust/main/updates/medal-desktop-setup.exe")
+        );
+        assert_eq!(release.download_name.as_deref(), Some("medal-desktop-setup.exe"));
+        assert_eq!(release.size, Some(651623));
+        assert_eq!(release.sha256.as_deref(), Some("abc123def456"));
+        assert_eq!(release.summary(1), vec!["szybsze sprawdzanie z repo".to_string()]);
     }
 
     #[test]
