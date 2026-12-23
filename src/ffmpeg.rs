@@ -1297,6 +1297,19 @@ pub fn build_plan(
         a.pair("-b:a", "192k");
         a.pair("-ar", "48000");
         a.pair("-ac", "2");
+        // Tytuly sladów jak w oryginalnym kliencie Medal — editor czyta je z ffprobe.
+        // Oddzielne slady: system + mikrofon; wspoldzielony: połączony „All Audio".
+        let separate = cfg.audio_separate && audio_inputs == 2;
+        if separate {
+            a.pair("-metadata:s:a:0", "title=All PC Audio");
+            a.pair("-metadata:s:a:1", "title=Mic");
+        } else if audio_inputs == 2 {
+            a.pair("-metadata:s:a:0", "title=All Audio");
+        } else if mic_present && !system_present {
+            a.pair("-metadata:s:a:0", "title=Mic");
+        } else {
+            a.pair("-metadata:s:a:0", "title=All Audio");
+        }
     }
 
     // ---- tryb klatek: CFR (stala) albo VFR (zmienna, jak domyslnie w Medal) ----

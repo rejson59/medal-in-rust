@@ -39,6 +39,17 @@ odpowiadają klientowi Medal na Windows:
 - **Auto start/stop**: profil gry może zawierać `auto=true` — bufor zaczyna
   nagrywać sam, gdy gra się uruchomi, i `auto_stop=true` — zatrzymuje się
   sam, gdy gra się wyłączy, a następnie czekaje na kolejną z `auto=true`.
+- **Jakość obrazu jak w Medal**: presety jakości (karty w Ustawienia →
+  Nagrywanie) — `Medal` (stały bitrate, zalecany), `Medium`, `High`,
+  `Very High`, `Ultra` (stała jakość). Dotyczy to kontroli strumienia
+  wykorzystywanego przez encoder (CBR dla presetu Medal, CQ dla pozostałych).
+- **Tryb klatek**: `Zmienna (VFR)` (domyślnie, jak Medal) albo `Stała (CFR)`.
+- **Zakres kolorów**: `Ograniczony` (domyślny) albo `Pelny`.
+- **Kodek audio**: `Opus` (domyślny, jak Medal) albo `AAC`.
+- **Tytuły śladów audio**: ślady są opisane tytułami `All Audio`,
+  `All PC Audio` i `Mic` — tak jak w oryginale, editor potrafi je odczytać.
+- **Brzeg bufora zgodny z oryginałem**: bufor nie może być krótszy niż 30 s
+  (limit dolny Medal), maksymalnie 600 s.
 
 ## [1.8.2] — 2026-12-19
 

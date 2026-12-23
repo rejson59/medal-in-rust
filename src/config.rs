@@ -663,8 +663,9 @@ impl Config {
     }
 
     pub fn validate(&mut self) -> Result<(), String> {
-        if self.buffer_seconds < 1.0 {
-            self.buffer_seconds = 1.0;
+        // Bufor pamieci jak w oryginalnym kliencie Medal: min 30 s, max 600 s.
+        if self.buffer_seconds < 30.0 {
+            self.buffer_seconds = 30.0;
         }
         if self.buffer_seconds > 600.0 {
             return Err(String::from("buffer_seconds > 600 nie ma sensu (limit 600s)"));
