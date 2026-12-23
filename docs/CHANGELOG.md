@@ -4,6 +4,17 @@ Wersjonowanie: `MAJOR.MINOR.PATCH` — od v1.9.3 wydania publikują instalator
 Windows i paczkę z plikami `.sha256` w
 [Releases](https://github.com/rejson59/medal-in-rust/releases).
 
+## [Niepublikowane]
+
+- **Naprawa kompilacji i testów** po wprowadzeniu żywego overlayu stanów bufora.
+- **Weryfikacja SHA-256 aktualizacji** przed uruchomieniem instalatora oraz blokada
+  przekierowań HTTPS → HTTP; bezpieczniejsza podmiana pobieranego FFmpeg.
+- **Ciągłość bufora przy zmianie profilu gry i restarcie** — stary bufor zostaje
+  dostępny do chwili nadejścia nowego nagłówka `moov` (atomowa podmiana).
+- **Automatyczne odciążanie enkodera** przy zapasie poniżej 1.15x przez 5 s
+  (max. 3 kroki: niższy FPS i wyższy CQ/CRF).
+- **CI bez zaśmiecania issue #1** — podsumowanie kroku i artefakt z logiem.
+
 ## [1.9.3] — 2026-12-19
 
 **Szybszy system aktualizacji — sprawdzanie plików z repo**
