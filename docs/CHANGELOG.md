@@ -21,6 +21,8 @@ Windows i paczkę z plikami `.sha256` w
 - **Dokładne cięcie i dźwięk w oknie (Windows)**: przełącznik „Dokładne cięcie”
   (co do klatki, GPU przed CPU) oraz „Bez dźwięku” / „Bez mikrofonu” przy
   eksporcie wycinka.
+- **Poprawa wyglądu w stronę Medala**: plakietki stanu na pasku tytułu oraz
+  aktywna ikona w limonkowej ramce zamiast pełnego wypełnienia.
 
 ## [1.9.3] — 2026-12-19
 

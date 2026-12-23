@@ -63,6 +63,37 @@ impl App {
         let close = Rect::new(bar.right - button_w, bar.top, bar.right, bar.bottom);
         let maximize = Rect::new(close.left - button_w, bar.top, close.left, bar.bottom);
         let minimize = Rect::new(maximize.left - button_w, bar.top, maximize.left, bar.bottom);
+
+        // Plakietki stanu na pasku tytułu (jak w Medal: „Recorder Inactive / Auto Clip ON”).
+        let running = self.snapshot.running;
+        let auto_on = self.snapshot.engine.auto_clip_enabled;
+        let pills = [
+            (
+                if running { "Bufor działa" } else { "Bufor wyłączony" }.to_string(),
+                running,
+            ),
+            (
+                format!("{} · {:.0} s", self.snapshot.hotkey, self.snapshot.buffer_seconds),
+                running,
+            ),
+            (
+                format!("Auto-klip {}", if auto_on { "ON" } else { "OFF" }),
+                auto_on,
+            ),
+        ];
+        let pill_h = self.px(22);
+        let pill_y = bar.top + (height - pill_h) / 2;
+        let mut x = version_rect.left + p.text_width(self.fonts.small, &version) + self.px(16);
+        let limit = minimize.left - self.px(12);
+        for (text, active) in pills {
+            let w = p.text_width(self.fonts.small, &text) + self.px(34);
+            if x + w > limit {
+                break;
+            }
+            self.status_pill(p, Rect::new(x, pill_y, x + w, pill_y + pill_h), &text, active);
+            x += w + self.px(8);
+        }
+
         self.caption_button(p, minimize, Icon::Minimize, Action::Minimize);
         let maximized = unsafe { win32::IsZoomed(self.hwnd) != 0 };
         self.caption_button(

@@ -1,7 +1,7 @@
 //! Palety kolorów i rozpoznawanie motywu Windows.
 //!
 //! Wygląd jak w kliencie medal.tv: głęboka grafitowa baza, karty z dużymi
-//! miniaturami i **jeden** fioletowy akcent (`#7C5CFF`). Bez gradientów,
+//! miniaturami i **jeden** limonkowy akcent (`#B8E63C`). Bez gradientów,
 //! neonów i ciężkich cieni — tylko cienkie ramki i dużo powietrza.
 
 #![allow(dead_code)]

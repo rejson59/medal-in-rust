@@ -364,6 +364,28 @@ impl App {
         p.label(self.fonts.small, text, inner, fg);
     }
 
+    /// Plakietka stanu w górnym pasku (styl Medal: kropka + krótki status).
+    pub fn status_pill(&mut self, p: &mut Painter, rect: Rect, text: &str, active: bool) {
+        let palette = self.palette;
+        let (fg, bg, dot) = if active {
+            (palette.text, palette.accent_soft, palette.success)
+        } else {
+            (palette.text_muted, palette.surface_alt, palette.text_muted)
+        };
+        p.round_fill(rect, rect.height() / 2, bg);
+        let dot_x = rect.left + self.px(11);
+        p.dot(
+            Point {
+                x: dot_x,
+                y: rect.top + rect.height() / 2,
+            },
+            self.px(3),
+            dot,
+        );
+        let inner = Rect::new(dot_x + self.px(9), rect.top, rect.right - self.px(10), rect.bottom);
+        p.label(self.fonts.small, text, inner, fg);
+    }
+
     /// Klikalny przełącznik w kształcie kafelka (włączony = akcent).
     pub fn toggle_chip(
         &mut self,
@@ -605,11 +627,19 @@ impl App {
         let palette = self.palette;
         let radius = (rect.height() * 3 / 10).max(self.px(4));
         if active {
+            // Jak w kliencie Medal: ciemny kafelek w jasnej, 2-pikselowej ramce akcentu.
+            let inset = self.px(2);
+            let inner = Rect::new(
+                rect.left + inset,
+                rect.top + inset,
+                rect.right - inset,
+                rect.bottom - inset,
+            );
             p.card(rect, radius, palette.accent, palette.accent);
-            // Ikona na jasnym akcencie — ciemny kolor glyfu.
+            p.card(inner, (radius - inset).max(1), palette.accent_soft, palette.accent_soft);
             let glyph = self.px(16).min(rect.width() - self.px(6)).min(rect.height() - self.px(6));
-            let inner = self.center_inset(rect, glyph);
-            self.icon(p, inner, icon, palette.on_accent);
+            let glyph_rect = self.center_inset(rect, glyph);
+            self.icon(p, glyph_rect, icon, palette.accent);
         } else {
             p.card(rect, radius, palette.icon_tile, palette.icon_tile_border);
             let glyph = self.px(16).min(rect.width() - self.px(6)).min(rect.height() - self.px(6));
