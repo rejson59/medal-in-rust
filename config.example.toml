@@ -70,6 +70,19 @@ enabled = true
 seconds = 4.0             # jak długo karta zostaje na ekranie
 corner = "bottom-left"    # bottom-left | bottom-right | top-left | top-right
 
+[auto_clip]
+# Automatyczne klipy z logów gier — bez wtyczek, bez wysyłania nigdzie.
+# Gdy do pliku/logów pojawi się nowa linia pasująca do reguły, medal zapisuje
+# klip z bufora tak samo jak po naciśnięciu F8. Domyślnie wyłączone.
+enabled = false
+log = ""                   # ścieżka do pliku .log albo katalog z logami gry
+seconds = 30.0             # długość automatycznego klipu
+cooldown = 8.0             # min. odstęp między klipami (sekundy)
+# Reguły: „Nazwa klipu=fragment1|fragment2” rozdzielone średnikami.
+# Przykład dla gry piszącej do logu „... killed ...” (np. CS2 z -condebug):
+# rules = "Zabicie=killed|zabito; Głowa=headshot; Wygrana=victory"
+rules = ""
+
 [profiles]
 # dopasowanie po fragmencie nazwy procesu (bez wielkości liter)
 # "cs2.exe"       = "fps=120 quality=18"

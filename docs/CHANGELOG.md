@@ -14,6 +14,10 @@ Windows i paczkę z plikami `.sha256` w
 - **Automatyczne odciążanie enkodera** przy zapasie poniżej 1.15x przez 5 s
   (max. 3 kroki: niższy FPS i wyższy CQ/CRF).
 - **CI bez zaśmiecania issue #1** — podsumowanie kroku i artefakt z logiem.
+- **Automatyczne klipy z logów gier** (`[auto_clip]`, domyślnie wyłączone) —
+  własne reguły typu `Zabicie=killed`, bez wtyczek i bez wysyłania online.
+- **Złoty środek dla jakości**: automatyczne obniżenie przy przeciążeniu
+  i przywrócenie po 20 s zapasu (histereza 1.15x / 1.6x).
 
 ## [1.9.3] — 2026-12-19
 

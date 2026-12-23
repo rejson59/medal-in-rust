@@ -55,6 +55,25 @@ pub fn lighter_config(cfg: &Config) -> Config {
     lighter
 }
 
+/// Plan dla danego poziomu odciążenia (0 = ustawienia bazowe + profil gry).
+fn plan_for_degrade(
+    cfg: &Config,
+    ff: &Ffmpeg,
+    active_profile: Option<&str>,
+    level: u32,
+) -> Option<Plan> {
+    let mut tuned = cfg.clone();
+    if let Some(active) = active_profile {
+        if let Some(profile) = cfg.profile_for(active) {
+            profile.apply(&mut tuned);
+        }
+    }
+    for _ in 0..level {
+        tuned = lighter_config(&tuned);
+    }
+    ffmpeg::build_plan(&tuned, ff, None, None).ok()
+}
+
 /// Telemetria `-progress` wskazuje na przeciążenie: dodatni, ale poniżej 1.15x.
 /// `speed == 0.0` oznacza brak danych (start lub problem z odczytem), nie przeciążenie.
 pub fn is_struggling(speed: f64) -> bool {
@@ -577,6 +596,9 @@ pub fn run(cfg: Config) -> i32 {
         return 3;
     }
     hotkey::spawn(Arc::clone(&cfg), Arc::clone(&shared));
+    if cfg.auto_clip_enabled {
+        crate::auto_clip::spawn(Arc::clone(&cfg), Arc::clone(&shared));
+    }
     crate::signals::install();
 
     let mut plan = match ffmpeg::build_plan(&cfg, &ff, None, None) {
@@ -603,6 +625,7 @@ pub fn run(cfg: Config) -> i32 {
     let mut attempt = 0u32;
     let mut exit_code = 0;
     let mut slow_ticks = 0u32;
+    let mut fast_ticks = 0u32;
     let mut degrade_level = 0u32;
     let mut last_degrade = Instant::now();
     // Which `[profiles]` entry is currently applied (kept until another matches).
@@ -637,6 +660,7 @@ pub fn run(cfg: Config) -> i32 {
         let mut quit = false;
         let mut requested_restart = false;
         let mut degraded = false;
+        let mut restored = false;
         let mut switch_to: Option<String> = None;
         let mut ticks: u32 = 0;
         let mut wait_for_game = false;
@@ -700,39 +724,61 @@ pub fn run(cfg: Config) -> i32 {
                 }
             }
 
-            // Jeśli enkoder realnie nie nadąża (telemetria z -progress),
-            // odciążamy go zamiast pozwalać na spadki klatek w grze.
-            if cfg.auto_restart && degrade_level < 3 && last_degrade.elapsed() >= Duration::from_secs(15) {
+            // Złoty środek: po 5 s przeciążenia (< 1.15x) obniżamy jakość,
+            // a po 20 s wyraźnego zapasu (>= 1.6x) ją przywracamy. Histereza
+            // zapobiega huśtawce między dwoma poziomami.
+            if cfg.auto_restart && last_degrade.elapsed() >= Duration::from_secs(15) {
                 let speed = stats.enc_speed_x1000.load(Ordering::Relaxed) as f64 / 1000.0;
                 let encoded_ms = stats.encoded_ms.load(Ordering::Relaxed);
-                if encoded_ms >= 5000 && is_struggling(speed) {
+                if encoded_ms >= 5000 && is_struggling(speed) && degrade_level < 3 {
                     slow_ticks += 1;
+                    fast_ticks = 0;
                     if slow_ticks >= 25 {
                         // 25 * 200 ms = 5 s ciągłego przeciążenia.
-                        let mut tuned = (*cfg).clone();
-                        if let Some(active) = active_profile.as_deref() {
-                            if let Some(profile) = cfg.profile_for(active) {
-                                profile.apply(&mut tuned);
-                            }
-                        }
-                        for _ in 0..=degrade_level {
-                            tuned = lighter_config(&tuned);
-                        }
-                        if let Ok(next) = ffmpeg::build_plan(&tuned, &ff, None, None) {
+                        if let Some(next) = plan_for_degrade(
+                            &cfg,
+                            &ff,
+                            active_profile.as_deref(),
+                            degrade_level + 1,
+                        ) {
                             println!(
                                 "[medal] enkoder nie nadaza ({:.2}x) — lzejsze ustawienia: {}",
                                 speed, next.summary
                             );
                             plan = next;
                             degraded = true;
-                            slow_ticks = 0;
                             degrade_level += 1;
+                            slow_ticks = 0;
+                            last_degrade = Instant::now();
+                            break;
+                        }
+                    }
+                } else if degrade_level > 0 && encoded_ms >= 5000 && speed >= 1.6 {
+                    fast_ticks += 1;
+                    slow_ticks = 0;
+                    if fast_ticks >= 100 {
+                        // 100 * 200 ms = 20 s zapasu.
+                        if let Some(next) = plan_for_degrade(
+                            &cfg,
+                            &ff,
+                            active_profile.as_deref(),
+                            degrade_level - 1,
+                        ) {
+                            println!(
+                                "[medal] enkoder ma zapas ({:.2}x) — przywracam jakosc: {}",
+                                speed, next.summary
+                            );
+                            plan = next;
+                            restored = true;
+                            degrade_level -= 1;
+                            fast_ticks = 0;
                             last_degrade = Instant::now();
                             break;
                         }
                     }
                 } else {
                     slow_ticks = 0;
+                    fast_ticks = 0;
                 }
             }
         }
@@ -816,6 +862,7 @@ pub fn run(cfg: Config) -> i32 {
             // dostarczy `moov` (podmiana atomowa w `reader_loop`).
             attempt = 0;
             slow_ticks = 0;
+            fast_ticks = 0;
             last_degrade = Instant::now();
             continue;
         }
@@ -825,10 +872,16 @@ pub fn run(cfg: Config) -> i32 {
             continue;
         }
 
+        if restored {
+            println!("[medal] restart z przywróconą jakością");
+            continue;
+        }
+
         if requested_restart {
             // Manual `medal restart`: keep the configured encoder/quality.
             println!("[medal] restart na zadanie — ta sama konfiguracja");
             slow_ticks = 0;
+            fast_ticks = 0;
             last_degrade = Instant::now();
             continue;
         }

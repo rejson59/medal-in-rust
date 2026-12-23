@@ -102,6 +102,27 @@ na X11 `xdotool`) i przy zmianie gry restartuje pipeline z ustawieniami z profil
 bez rekonfiguracji z Twojej strony. Gdy gra nie ma profilu, zostają ustawienia domyślne
 (albo poprzedni profil, żeby alt-tab nie restartował enkodera w kółko).
 
+Jeśli enkoder przestanie nadążać, program sam na 5 s obniży odrobinę FPS i jakość,
+a gdy znów ma zapas (przez 20 s) — przywróci ustawienia. Dzięki histerezie jakość
+nie skacze w kółko, a gra nie traci klatek.
+
+## Automatyczne klipy (opcjonalnie)
+
+Bez wtyczek w grze i bez wysyłania czegokolwiek online: wskaż plik lub katalog z logami
+gry i napisz, jakie frazy mają zapisać klip z bufora (tak samo jak `F8`):
+
+```toml
+[auto_clip]
+enabled = true
+log = "C:\\Program Files (x86)\\Steam\\steamapps\\common\\Counter-Strike Global Offensive\\game\\csgo"
+seconds = 30.0
+cooldown = 8.0
+rules = "Zabicie=killed|zabito; Głowa=headshot; Wygrana=victory"
+```
+
+Obserwator czyta tylko **nowe** linie od końca pliku (nie odtwarza starej historii),
+pilnuje odstępu `cooldown` i obsługuje obracanie logów. Domyślnie jest wyłączony.
+
 ## Aplikacja okienkowa `medal-desktop` (Windows)
 
 Dla osób, które nie chcą terminala: instalator stawia natywne okno medal —

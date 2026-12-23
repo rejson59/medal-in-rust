@@ -243,6 +243,19 @@ pub struct Config {
     /// Róg ekranu: `bottom-left`, `bottom-right`, `top-left`, `top-right`.
     pub overlay_corner: String,
 
+    // --- automatyczne klipy (obserwacja logów gier) -------------------------
+    /// Automatycznie zapisuje klip, gdy w logu gry pojawi się zdefiniowana fraza.
+    /// Domyślnie wyłączone — nic nie jest wysyłane ani zapisywane bez Twojej zgody.
+    pub auto_clip_enabled: bool,
+    /// Katalog z logami gry albo dokładna ścieżka do pliku logu.
+    pub auto_clip_log: String,
+    /// Długość automatycznego klipu w sekundach.
+    pub auto_clip_seconds: f64,
+    /// Minimalny odstęp między automatycznymi klipami w sekundach.
+    pub auto_clip_cooldown: f64,
+    /// Reguły `Tytuł=fragment|fragment;Inny=fragment` (bez wielkości liter).
+    pub auto_clip_rules: String,
+
     // --- interaction -------------------------------------------------------
     /// `F8`-`F12`, `F1`..`F12` supported out of the box.
     pub hotkey: String,
@@ -316,6 +329,11 @@ impl Default for Config {
             overlay_enabled: cfg!(windows),
             overlay_seconds: 4.0,
             overlay_corner: String::from("bottom-left"),
+            auto_clip_enabled: false,
+            auto_clip_log: String::new(),
+            auto_clip_seconds: 30.0,
+            auto_clip_cooldown: 8.0,
+            auto_clip_rules: String::new(),
             hotkey: String::from("F8"),
             hotkey_linux_code: 66,
             hotkey_device: String::from("/dev/input/event0"),
@@ -468,6 +486,26 @@ impl Config {
             }
             "audio.mic_volume" => {
                 self.mic_volume = parse_f32(value).ok_or("oczekiwano liczby")?;
+                return Ok(());
+            }
+            "auto_clip.enabled" | "autoclip.enabled" | "auto_clip" => {
+                self.auto_clip_enabled = parse_bool(value).ok_or("oczekiwano true/false")?;
+                return Ok(());
+            }
+            "auto_clip.log" | "auto_clip.log_dir" | "autoclip.log" => {
+                self.auto_clip_log = unquote(value);
+                return Ok(());
+            }
+            "auto_clip.seconds" | "auto_clip.length" => {
+                self.auto_clip_seconds = parse_f64(value).ok_or("oczekiwano liczby")?;
+                return Ok(());
+            }
+            "auto_clip.cooldown" | "auto_clip.cooldown_seconds" => {
+                self.auto_clip_cooldown = parse_f64(value).ok_or("oczekiwano liczby")?;
+                return Ok(());
+            }
+            "auto_clip.rules" | "autoclip.rules" => {
+                self.auto_clip_rules = unquote(value);
                 return Ok(());
             }
             "hotkey.enabled" => {
@@ -679,6 +717,8 @@ impl Config {
         if self.quality < 1 || self.quality > 51 {
             return Err(String::from("quality musi byc w zakresie 1..=51"));
         }
+        self.auto_clip_seconds = self.auto_clip_seconds.clamp(5.0, 600.0);
+        self.auto_clip_cooldown = self.auto_clip_cooldown.clamp(0.0, 600.0);
         if !matches!(self.quality_preset.as_str(), "medal" | "medium" | "high" | "very_high" | "ultra") {
             return Err(format!(
                 "quality_preset = \"{}\" jest nieznany (dozwolone: medal, medium, high, very_high, ultra)",
@@ -828,6 +868,12 @@ impl Config {
         let _ = writeln!(s, "enabled = {}", self.overlay_enabled);
         let _ = writeln!(s, "seconds = {:.1}", self.overlay_seconds);
         let _ = writeln!(s, "corner = \"{}\"", self.overlay_corner);
+        s.push_str("\n[auto_clip]\n");
+        let _ = writeln!(s, "enabled = {}", self.auto_clip_enabled);
+        let _ = writeln!(s, "log = \"{}\"", self.auto_clip_log);
+        let _ = writeln!(s, "seconds = {:.1}", self.auto_clip_seconds);
+        let _ = writeln!(s, "cooldown = {:.1}", self.auto_clip_cooldown);
+        let _ = writeln!(s, "rules = \"{}\"", self.auto_clip_rules);
         s.push_str("\n[hotkey]\n");
         let _ = writeln!(s, "key = \"{}\"", self.hotkey);
         let _ = writeln!(s, "linux_code = {}", self.hotkey_linux_code);
@@ -899,6 +945,23 @@ mod tests {
         assert_eq!(cfg.encoder, "nvenc");
         assert_eq!(cfg.quality, 18);
         assert!(!cfg.audio_enabled);
+    }
+
+    #[test]
+    fn parses_auto_clip_section() {
+        let text = r#"
+            [auto_clip]
+            enabled = true
+            log = "C:\\Games\\csgo\\console.log"
+            seconds = 20
+            cooldown = 5
+            rules = "Zabicie=killed|zabito; Głowa=headshot"
+        "#;
+        let cfg = Config::from_str_with(text, Config::default()).unwrap();
+        assert!(cfg.auto_clip_enabled);
+        assert_eq!(cfg.auto_clip_seconds, 20.0);
+        assert_eq!(cfg.auto_clip_cooldown, 5.0);
+        assert!(cfg.auto_clip_rules.contains("headshot"));
     }
 
     #[test]

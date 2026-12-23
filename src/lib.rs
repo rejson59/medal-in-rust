@@ -12,6 +12,7 @@
 //! w tym repozytorium.
 
 pub mod audio;
+pub mod auto_clip;
 pub mod autostart;
 pub mod bench;
 pub mod cli;
