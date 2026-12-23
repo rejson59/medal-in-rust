@@ -1383,6 +1383,7 @@ impl App {
                     Field::UploadUrl => self.snapshot.engine.upload_url.clone(),
                     Field::UploadKey => self.snapshot.engine.upload_key.clone(),
                     Field::UploadBucket => self.snapshot.engine.upload_bucket.clone(),
+                    Field::AutoClipLog => self.snapshot.engine.auto_clip_log.clone(),
                 };
                 let caret = current.chars().count();
                 self.editing = Some(Editing {
@@ -1487,7 +1488,7 @@ impl App {
             Action::ApplyAutoClipPreset(id) => {
                 let Some(preset) = crate::auto_clip::PRESETS
                     .iter()
-                    .find(|preset| preset.id == id)
+                    .find(|preset| preset.id == id.as_str())
                 else {
                     return;
                 };
