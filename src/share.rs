@@ -30,8 +30,9 @@ pub fn thumbnail_path(clip: &Path) -> PathBuf {
 /// nie używa starego paska.
 pub fn storyboard_path(clip: &Path) -> PathBuf {
     let stamp = std::fs::metadata(clip)
-        .and_then(|meta| meta.modified())
-        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH))
+        .ok()
+        .and_then(|meta| meta.modified().ok())
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|delta| delta.as_secs())
         .unwrap_or(0);
     let stem = clip
