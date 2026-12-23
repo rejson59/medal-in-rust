@@ -9,6 +9,7 @@
 use std::path::{Path, PathBuf};
 
 /// Wydanie z aktualnymi buildami (tag `latest` utrzymywany przez BtbN).
+#[cfg(windows)]
 const RELEASES_API: &str =
     "https://api.github.com/repos/BtbN/FFmpeg-Builds/releases/tags/latest";
 

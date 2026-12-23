@@ -287,7 +287,7 @@ mod tests {
         assert_eq!(settings.theme, Mode::System);
         assert!(settings.close_to_tray);
         assert_eq!(settings.selected_page, "home");
-        assert!(settings.update_source.starts_with("https://api.github.com/"));
+        assert_eq!(settings.update_source, crate::update::DEFAULT_SOURCE);
     }
 
     #[test]

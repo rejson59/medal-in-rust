@@ -192,6 +192,7 @@ pub fn show_and_wait(_kind: Kind, _title: &str, _detail: &str, _seconds: f32) ->
 use crate::ui::overlay as imp;
 
 #[cfg(not(windows))]
+#[allow(dead_code)] // API overlayu jest używane tylko na Windows.
 mod imp {
     use super::{Corner, Kind, LiveStatus};
 

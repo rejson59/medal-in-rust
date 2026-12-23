@@ -1309,7 +1309,7 @@ mod tests {
     fn reads_repo_manifest_with_sha256() {
         // Format manifestu `update.json` na głównej gałąży: prosty obiekt
         // (nie tablica wydań), z adresem pobierania z repo, sumą i rozmiarem.
-        let manifest = r#"{\"version\": \"1.10.0\", \"download_url\": \"https://raw.githubusercontent.com/rejson59/medal-in-rust/main/updates/medal-desktop-setup.exe\", \"download_name\": \"medal-desktop-setup.exe\", \"size\": 651623, \"sha256\": \"abc123def456\", \"notes\": \"szybsze sprawdzanie z repo\"}"#;
+        let manifest = r#"{"version": "1.10.0", "download_url": "https://raw.githubusercontent.com/rejson59/medal-in-rust/main/updates/medal-desktop-setup.exe", "download_name": "medal-desktop-setup.exe", "size": 651623, "sha256": "abc123def456", "notes": "szybsze sprawdzanie z repo"}"#;
         let release = parse_release(manifest).expect("manifest repo");
         assert_eq!(release.version, "1.10.0");
         assert_eq!(
