@@ -1,7 +1,8 @@
 # Zmiany
 
-Wersjonowanie: `MAJOR.MINOR.PATCH` — każda wersja to gotowe binarki w
-[Releases](https://github.com/rejson59/medal-in-rust/releases) z `SHA256SUMS.txt`.
+Wersjonowanie: `MAJOR.MINOR.PATCH` — od v1.9.3 wydania publikują instalator
+Windows i paczkę z plikami `.sha256` w
+[Releases](https://github.com/rejson59/medal-in-rust/releases).
 
 ## [1.9.3] — 2026-12-19
 

@@ -8,14 +8,9 @@ on:
 
 permissions:
   contents: read
-  issues: write
 
 env:
   CARGO_TERM_COLOR: never
-  # Numer issue, do którego trafia log nieudanej kompilacji i wynik selftestu.
-  LOG_ISSUE: "1"
-  # `gh`/curl w krokach raportujących potrzebują tokenu w zmiennej środowiskowej.
-  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
 jobs:
   build:
@@ -52,23 +47,23 @@ jobs:
         run: |
           ./target/release/medal --version || ./target/release/medal.exe --version
 
-      - name: Publikuj log do issue
+      - name: Podsumowanie błędu
         if: failure()
         shell: bash
         run: |
           {
-            echo "### ❌ \`${{ matrix.os }}\` — build/tests failed (commit \`${GITHUB_SHA:0:8}\`)"
+            echo "### ❌ \`${{ matrix.os }}\` — build/tests failed"
             echo '```'
-            tail -c 55000 build.log 2>/dev/null || echo "(brak build.log)"
+            tail -n 120 build.log 2>/dev/null || echo "(brak build.log)"
             echo '```'
-          } > comment.md
-          jq -n --rawfile body comment.md '{body: $body}' > payload.json
-          curl -sS -X POST \
-            -H "Authorization: Bearer ${GH_TOKEN}" \
-            -H "Accept: application/vnd.github+json" \
-            -H "X-GitHub-Api-Version: 2022-11-28" \
-            "https://api.github.com/repos/${GITHUB_REPOSITORY}/issues/${LOG_ISSUE}/comments" \
-            -d @payload.json
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: build-log-${{ matrix.os }}
+          path: build.log
+          if-no-files-found: ignore
 
   desktop:
     name: desktop UI (Windows, .exe verification)
@@ -328,23 +323,23 @@ jobs:
             medal-desktop-setup.exe
           if-no-files-found: error
 
-      - name: Publikuj log do issue
+      - name: Podsumowanie błędu
         if: failure()
         shell: bash
         run: |
           {
-            echo "### ❌ desktop UI (Windows) — failed (commit \`${GITHUB_SHA:0:8}\`)"
+            echo "### ❌ desktop UI (Windows) — failed"
             echo '```'
-            tail -c 55000 build-desktop.log 2>/dev/null || echo "(brak build-desktop.log)"
+            tail -n 120 build-desktop.log 2>/dev/null || echo "(brak build-desktop.log)"
             echo '```'
-          } > comment.md
-          jq -n --rawfile body comment.md '{body: $body}' > payload.json
-          curl -sS -X POST \
-            -H "Authorization: Bearer ${GH_TOKEN}" \
-            -H "Accept: application/vnd.github+json" \
-            -H "X-GitHub-Api-Version: 2022-11-28" \
-            "https://api.github.com/repos/${GITHUB_REPOSITORY}/issues/${LOG_ISSUE}/comments" \
-            -d @payload.json
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: build-log-desktop-windows
+          path: build-desktop.log
+          if-no-files-found: ignore
 
   package:
     name: paczka (dry run, Linux)
@@ -501,38 +496,23 @@ jobs:
           test -s /tmp/medal-selftest/selftest.jpg
           ls -l /tmp/medal-selftest/*.gif /tmp/medal-selftest/*.jpg
 
-      - name: Zapisz wynik selftestu w issue
-        if: success()
+      - name: Podsumowanie selftestu
+        if: always()
         shell: bash
         run: |
           {
-            echo "### ✅ selftest OK (commit \`${GITHUB_SHA:0:8}\`, ${{ runner.os }})"
-            echo '```'
-            grep -E "^\[selftest\]|^\[bench\]|^\[plan\]|^\[matrix\]|^\[setup\]|^medal |^medal:|^przycieto|^browse|^raport:|^autostart|^dalej" build.log | tail -48 || true
-            echo '```'
-          } > comment.md
-          jq -n --rawfile body comment.md '{body: $body}' > payload.json
-          curl -sS -X POST \
-            -H "Authorization: Bearer ${GH_TOKEN}" \
-            -H "Accept: application/vnd.github+json" \
-            -H "X-GitHub-Api-Version: 2022-11-28" \
-            "https://api.github.com/repos/${GITHUB_REPOSITORY}/issues/${LOG_ISSUE}/comments" \
-            -d @payload.json > /dev/null
+            if [ "${{ job.status }}" = "success" ]; then
+              echo "### ✅ selftest OK (${{ runner.os }})"
+              grep -E "^\[selftest\]|^\[bench\]|^\[plan\]|^\[matrix\]|^\[setup\]|^medal |^medal:|^przycieto|^browse|^raport:|^autostart|^dalej" build.log | tail -48 || true
+            else
+              echo "### ❌ selftest — failed"
+              tail -n 120 build.log 2>/dev/null || echo "(brak build.log)"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Publikuj log do issue
+      - uses: actions/upload-artifact@v4
         if: failure()
-        shell: bash
-        run: |
-          {
-            echo "### ❌ selftest — failed (commit \`${GITHUB_SHA:0:8}\`)"
-            echo '```'
-            tail -c 55000 build.log 2>/dev/null || echo "(brak build.log)"
-            echo '```'
-          } > comment.md
-          jq -n --rawfile body comment.md '{body: $body}' > payload.json
-          curl -sS -X POST \
-            -H "Authorization: Bearer ${GH_TOKEN}" \
-            -H "Accept: application/vnd.github+json" \
-            -H "X-GitHub-Api-Version: 2022-11-28" \
-            "https://api.github.com/repos/${GITHUB_REPOSITORY}/issues/${LOG_ISSUE}/comments" \
-            -d @payload.json
+        with:
+          name: selftest-log
+          path: build.log
+          if-no-files-found: ignore

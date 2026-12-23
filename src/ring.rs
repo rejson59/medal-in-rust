@@ -5,7 +5,7 @@
 //! ~24 GB a raw-frame ring would need, and taking a snapshot is O(fragments)
 //! pointer clones — never a byte copy.
 
-use crate::mp4::Fragment;
+use crate::mp4::{keyframe_start, Fragment};
 use std::collections::VecDeque;
 use std::sync::Arc;
 
@@ -71,11 +71,11 @@ impl ReplayRing {
     /// Fragments covering (at most) the last `seconds`, guaranteed to begin on
     /// a keyframe so the clip is decodable from its very first frame.
     pub fn snapshot(&self, seconds: f64) -> Vec<Arc<Fragment>> {
+        let span = seconds.max(0.5).min(self.window);
         let newest = match self.frags.back() {
             Some(f) => f.end,
             None => return Vec::new(),
         };
-        let span = seconds.max(0.5).min(self.window);
         let cutoff = newest - span;
         let mut out: Vec<Arc<Fragment>> = self
             .frags
@@ -83,11 +83,8 @@ impl ReplayRing {
             .filter(|f| f.end > cutoff)
             .cloned()
             .collect();
-        if let Some(pos) = out.iter().position(|f| f.key) {
-            let _ = out.drain(..pos);
-        } else {
-            out.clear();
-        }
+        let start = keyframe_start(&out, span).unwrap_or(out.len());
+        out.drain(..start);
         out
     }
 

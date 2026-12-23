@@ -3,7 +3,7 @@
 //! Everything is written from already-compressed samples: no decode, no encode,
 //! no pixel ever touches this code path.
 
-use super::{Fragment, MediaInfo, TrackInfo, MOVIE_TIMESCALE};
+use super::{keyframe_start, Fragment, MediaInfo, TrackInfo, MOVIE_TIMESCALE};
 use std::fs::File;
 use std::io::{self, BufWriter, Write};
 use std::path::Path;
@@ -69,15 +69,7 @@ pub fn assemble(
         return Err(String::from("bufor jest pusty — brak materialu do zapisu"));
     }
     let video = info.video().ok_or("strumien nie ma toru wideo")?;
-    let newest = frags
-        .iter()
-        .map(|f| f.end)
-        .fold(f64::NEG_INFINITY, f64::max);
-    let cutoff = newest - want_seconds.max(0.5);
-
-    let start_idx = frags
-        .iter()
-        .position(|f| f.key && f.end > cutoff)
+    let start_idx = keyframe_start(frags, want_seconds)
         .ok_or("brak klatki kluczowej w wybranym oknie")?;
     let selected = &frags[start_idx..];
 
@@ -634,5 +626,69 @@ mod tests {
         assert_eq!(clip.tracks[0].samples.len(), 2);
         assert_eq!(clip.tracks[0].samples[0].dts, 0);
         assert!(clip.duration_secs() > 0.0);
+    }
+
+    #[test]
+    fn assemble_keeps_video_and_delayed_audio_aligned() {
+        let mut info = MediaInfo {
+            movie_timescale: 1000,
+            ..Default::default()
+        };
+        let mut audio = track();
+        audio.id = 2;
+        audio.handler = *b"soun";
+        audio.timescale = 48000;
+        audio.sample_rate = 48000;
+        audio.channels = 2;
+        info.tracks.push(track());
+        info.tracks.push(audio);
+
+        let video_buf = Arc::new(vec![0xABu8; 128]);
+        let audio_buf = Arc::new(vec![0xCDu8; 128]);
+        let frags = vec![Arc::new(Fragment {
+            buf: video_buf,
+            samples: vec![crate::mp4::SampleView {
+                track: 1,
+                dts: 600, // 10 s @ 60 Hz
+                dur: 60,
+                cts: 0,
+                size: 64,
+                off: 0,
+                sync: true,
+            }],
+            seq: 1,
+            start: 10.0,
+            end: 11.0,
+            key: true,
+        })];
+        let mut with_audio = frags[0].as_ref().clone();
+        with_audio.buf = audio_buf;
+        with_audio.samples = vec![crate::mp4::SampleView {
+            track: 2,
+            dts: 480_960, // 10.02 s @ 48 kHz — 20 ms po początku wideo
+            dur: 1024,
+            cts: 0,
+            size: 64,
+            off: 0,
+            sync: true,
+        }];
+        let frags = vec![frags[0].clone(), Arc::new(with_audio)];
+
+        let clip = assemble(&frags, &info, 10.0).unwrap();
+        assert_eq!(clip.tracks.len(), 2);
+        assert_eq!(clip.tracks[0].samples[0].dts, 0);
+        assert_eq!(clip.tracks[1].samples[0].dts, 0);
+        assert!(clip.tracks[1].start_delay_ms >= 15);
+
+        let path = std::env::temp_dir().join(format!("medal-av-{}.mp4", std::process::id()));
+        let bytes = write_clip(&clip, &path).unwrap();
+        let data = std::fs::read(&path).unwrap();
+        assert_eq!(bytes, data.len() as u64);
+        assert_eq!(&data[4..8], b"ftyp");
+        let moov = data.windows(4).position(|w| w == b"moov").expect("moov");
+        let mdat = data.windows(4).position(|w| w == b"mdat").expect("mdat");
+        assert!(moov < mdat, "faststart: moov przed mdat");
+        assert!(data.windows(4).any(|w| w == b"elst"), "edit list dla audio");
+        let _ = std::fs::remove_file(&path);
     }
 }

@@ -44,6 +44,23 @@ pub struct SaveResult {
     pub messages: Vec<String>,
 }
 
+/// Łagodniejsze ustawienia, gdy enkoder nie nadąża z kodowaniem w czasie rzeczywistym.
+/// Zmieniamy tylko FPS (nie niżej niż 30) i CQ/CRF (wyższa wartość = mniej bitów).
+pub fn lighter_config(cfg: &Config) -> Config {
+    let mut lighter = cfg.clone();
+    if lighter.fps > 30 {
+        lighter.fps = (lighter.fps * 4 / 5).max(30);
+    }
+    lighter.quality = (lighter.quality + 2).min(45);
+    lighter
+}
+
+/// Telemetria `-progress` wskazuje na przeciążenie: dodatni, ale poniżej 1.15x.
+/// `speed == 0.0` oznacza brak danych (start lub problem z odczytem), nie przeciążenie.
+pub fn is_struggling(speed: f64) -> bool {
+    speed > 0.0 && speed < 1.15
+}
+
 /// Snapshot the ring and write a clip. The ring lock is held only for pointer
 /// clones, never during the disk write, so capture never stutters.
 pub fn perform_save(shared: &Shared, seconds: f64, title: &str) -> Result<SaveResult, String> {
@@ -66,22 +83,22 @@ fn perform_save_quiet(shared: &Shared, seconds: f64, title: &str) -> Result<Save
         .map_err(|_| String::from("wewnetrzny blad: blokada zapisu"))?;
     let started = Instant::now();
 
-    let info = {
-        let guard = shared
-            .info
-            .lock()
-            .map_err(|_| String::from("wewnetrzny blad: blokada informacji"))?;
-        guard
-            .clone()
-            .ok_or("enkoder jeszcze nie dostarczyl naglowka (poczekaj chwile)")?
-    };
-
-    let frags = {
+    // Kolejnosc blokad ring -> info jest wspolna z `reader_loop`, dzieki czemu
+    // zapis widzi zawsze spójna parę (nagłówek, bufor) nawet przy restarcie.
+    let (info, frags) = {
         let ring = shared
             .ring
             .lock()
             .map_err(|_| String::from("wewnetrzny blad: blokada bufora"))?;
-        ring.snapshot(seconds)
+        let frags = ring.snapshot(seconds);
+        let guard = shared
+            .info
+            .lock()
+            .map_err(|_| String::from("wewnetrzny blad: blokada informacji"))?;
+        let info = guard
+            .clone()
+            .ok_or("enkoder jeszcze nie dostarczyl naglowka (poczekaj chwile)")?;
+        (info, frags)
     };
     if frags.is_empty() {
         return Err(String::from(
@@ -264,11 +281,14 @@ fn reader_loop(shared: Arc<Shared>, stdout: std::process::ChildStdout) {
                     .audio()
                     .map(|t| format!(", audio {} Hz/{} kan.", t.sample_rate, t.channels))
                     .unwrap_or_default();
-                if let Ok(mut slot) = shared.info.lock() {
-                    *slot = Some(info);
-                }
+                // Podmiana nagłówka i wyczyszczenie pierścienia w jednej
+                // sekcji krytycznej: stary bufor pozostaje ważny aż do tego
+                // momentu, więc restart pipeline'u nie robi dziury w F8.
                 if let Ok(mut ring) = shared.ring.lock() {
-                    ring.clear();
+                    if let Ok(mut slot) = shared.info.lock() {
+                        *slot = Some(info);
+                        ring.clear();
+                    }
                 }
                 println!(
                     "[medal] strumien gotowy: {} tor(y){} — bufor startuje",
@@ -582,6 +602,9 @@ pub fn run(cfg: Config) -> i32 {
 
     let mut attempt = 0u32;
     let mut exit_code = 0;
+    let mut slow_ticks = 0u32;
+    let mut degrade_level = 0u32;
+    let mut last_degrade = Instant::now();
     // Which `[profiles]` entry is currently applied (kept until another matches).
     let mut active_profile: Option<String> = None;
     if !cfg.profiles.is_empty() {
@@ -613,6 +636,7 @@ pub fn run(cfg: Config) -> i32 {
 
         let mut quit = false;
         let mut requested_restart = false;
+        let mut degraded = false;
         let mut switch_to: Option<String> = None;
         let mut ticks: u32 = 0;
         let mut wait_for_game = false;
@@ -673,6 +697,42 @@ pub fn run(cfg: Config) -> i32 {
                         switch_to = Some(profile.process.clone());
                         break;
                     }
+                }
+            }
+
+            // Jeśli enkoder realnie nie nadąża (telemetria z -progress),
+            // odciążamy go zamiast pozwalać na spadki klatek w grze.
+            if cfg.auto_restart && degrade_level < 3 && last_degrade.elapsed() >= Duration::from_secs(15) {
+                let speed = stats.enc_speed_x1000.load(Ordering::Relaxed) as f64 / 1000.0;
+                let encoded_ms = stats.encoded_ms.load(Ordering::Relaxed);
+                if encoded_ms >= 5000 && is_struggling(speed) {
+                    slow_ticks += 1;
+                    if slow_ticks >= 25 {
+                        // 25 * 200 ms = 5 s ciągłego przeciążenia.
+                        let mut tuned = (*cfg).clone();
+                        if let Some(active) = active_profile.as_deref() {
+                            if let Some(profile) = cfg.profile_for(active) {
+                                profile.apply(&mut tuned);
+                            }
+                        }
+                        for _ in 0..=degrade_level {
+                            tuned = lighter_config(&tuned);
+                        }
+                        if let Ok(next) = ffmpeg::build_plan(&tuned, &ff, None, None) {
+                            println!(
+                                "[medal] enkoder nie nadaza ({:.2}x) — lzejsze ustawienia: {}",
+                                speed, next.summary
+                            );
+                            plan = next;
+                            degraded = true;
+                            slow_ticks = 0;
+                            degrade_level += 1;
+                            last_degrade = Instant::now();
+                            break;
+                        }
+                    }
+                } else {
+                    slow_ticks = 0;
                 }
             }
         }
@@ -752,25 +812,24 @@ pub fn run(cfg: Config) -> i32 {
                     ),
                 }
             }
-            if let Ok(mut slot) = shared.info.lock() {
-                *slot = None;
-            }
-            if let Ok(mut ring) = shared.ring.lock() {
-                ring.clear();
-            }
+            // Bufor i nagłówek zostają ważne do chwili, gdy nowy strumień
+            // dostarczy `moov` (podmiana atomowa w `reader_loop`).
             attempt = 0;
+            slow_ticks = 0;
+            last_degrade = Instant::now();
+            continue;
+        }
+
+        if degraded {
+            println!("[medal] restart z odciążonym enkoderem");
             continue;
         }
 
         if requested_restart {
             // Manual `medal restart`: keep the configured encoder/quality.
             println!("[medal] restart na zadanie — ta sama konfiguracja");
-            if let Ok(mut slot) = shared.info.lock() {
-                *slot = None;
-            }
-            if let Ok(mut ring) = shared.ring.lock() {
-                ring.clear();
-            }
+            slow_ticks = 0;
+            last_degrade = Instant::now();
             continue;
         }
 
@@ -797,12 +856,6 @@ pub fn run(cfg: Config) -> i32 {
                     next.summary
                 );
                 plan = next;
-                if let Ok(mut slot) = shared.info.lock() {
-                    *slot = None;
-                }
-                if let Ok(mut ring) = shared.ring.lock() {
-                    ring.clear();
-                }
             }
             None => {
                 eprintln!(
@@ -817,4 +870,43 @@ pub fn run(cfg: Config) -> i32 {
     crate::overlay::notify_stopped();
     println!("{}", stats.report());
     exit_code
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn struggling_requires_measured_slow_speed() {
+        assert!(!is_struggling(0.0)); // brak telemetrii
+        assert!(!is_struggling(-1.0));
+        assert!(is_struggling(0.95));
+        assert!(is_struggling(1.14));
+        assert!(!is_struggling(1.15));
+        assert!(!is_struggling(2.0));
+    }
+
+    #[test]
+    fn lighter_config_reduces_load_without_dropping_below_floor() {
+        let cfg = Config {
+            fps: 120,
+            quality: 18,
+            ..Config::default()
+        };
+        let once = lighter_config(&cfg);
+        assert_eq!(once.fps, 96);
+        assert_eq!(once.quality, 20);
+        let twice = lighter_config(&once);
+        assert_eq!(twice.fps, 76);
+        assert_eq!(twice.quality, 22);
+
+        let low = Config {
+            fps: 30,
+            quality: 44,
+            ..Config::default()
+        };
+        let floored = lighter_config(&low);
+        assert_eq!(floored.fps, 30);
+        assert_eq!(floored.quality, 45);
+    }
 }

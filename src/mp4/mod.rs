@@ -122,6 +122,19 @@ pub struct MediaInfo {
     pub movie_timescale: u32,
 }
 
+/// Indeks pierwszego fragmentu z klatką kluczową mieszczącego się w oknie
+/// `want_seconds` liczonym od najnowszego fragmentu. Wspólne dla bufora
+/// (`ReplayRing::snapshot`) i składania klipu (`write::assemble`), żeby oba
+/// miejsca zawsze wybierały ten sam początek.
+pub fn keyframe_start(frags: &[Arc<Fragment>], want_seconds: f64) -> Option<usize> {
+    let newest = frags
+        .iter()
+        .map(|f| f.end)
+        .fold(f64::NEG_INFINITY, f64::max);
+    let cutoff = newest - want_seconds.max(0.5);
+    frags.iter().position(|f| f.key && f.end > cutoff)
+}
+
 impl MediaInfo {
     #[allow(dead_code)]
     pub fn track(&self, id: u32) -> Option<&TrackInfo> {

@@ -29,9 +29,10 @@ Bufor jest ograniczony **czasem i bajtami**, więc program nie zje RAM-u, gdy ob
 
 ## Instalacja bez Rusta
 
-Historia zmian: [`docs/CHANGELOG.md`](docs/CHANGELOG.md). Gotowe binarki dla Windows /
-Linuksa / macOS są w zakładce **Releases** (workflow `release.yml`,
-sumy kontrolne w `SHA256SUMS.txt`). Windows krok po kroku: [`docs/WINDOWS.md`](docs/WINDOWS.md).
+Historia zmian: [`docs/CHANGELOG.md`](docs/CHANGELOG.md). Gotowy instalator i paczka
+Windows są w zakładce **Releases** (workflow `release.yml`, sumy kontrolne w
+plikach `.sha256`); na Linuksie i macOS budujesz z źródeł jednym `cargo build --release`.
+Windows krok po kroku: [`docs/WINDOWS.md`](docs/WINDOWS.md).
 
 Wydanie robi się tagiem — reszta jest automatyczna:
 
