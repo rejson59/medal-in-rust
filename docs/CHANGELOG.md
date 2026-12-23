@@ -3,6 +3,22 @@
 Wersjonowanie: `MAJOR.MINOR.PATCH` — każda wersja to gotowe binarki w
 [Releases](https://github.com/rejson59/medal-in-rust/releases) z `SHA256SUMS.txt`.
 
+## [1.9.1] — 2026-12-19
+
+**Naprawa krytyczna: FFmpeg nie uruchamiający się na Windows**
+
+- **`-thread_queue_size` przeniesiono z opcji wejścia na opcję wyjścia.**
+  Opcja ta dotyczy **muxera**, ale była wstawiana przed `-i <wejście>` w
+  `add_video_input`/`add_audio_input`. FFmpeg odrzucał ją z błędem
+  `Option thread_queue_size ... cannot be applied to input url
+  ddagrab/desktop ... Move this option before the file it belongs to`,
+  co powodowało kaskad restartów i ostateczny brak działającego
+  pipeline'u (DXGI Desktop Duplication oraz GDI fallback) — bufor nie
+  startował na Windows. Opcja została przeniesiona do sekcji wyjścia
+  (przed `pipe:1`), raz dla całego procesu.
+- Dodano test jednostkowy weryfikujący, że `-thread_queue_size` trafia
+  do sekcji wyjściowej (po `-i`), a nie przed wejście.
+
 ## [1.9.0] — 2026-12-19
 
 **Interfejs zgodny z oryginalnym klientem Medal**
