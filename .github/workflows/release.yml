@@ -90,34 +90,34 @@ jobs:
           if-no-files-found: ignore
 
       - name: Opis wydania
-        shell: pwsh
+        shell: bash
         run: |
-          $tag = "${{ github.event.inputs.tag }}"
-          if (-not $tag) { $tag = "$env:GITHUB_REF_NAME" }
-          $notes = @"
+          set -euo pipefail
+          tag="${{ github.event.inputs.tag }}"
+          if [ -z "$tag" ]; then tag="${GITHUB_REF_NAME}"; fi
+          cat > notes.md <<EOF
           ## Co nowego w $tag
 
           **Szybszy system aktualizacji — sprawdzanie plików z repo**
 
           - Aktualizacje sprawdzane bezpośrednio z repo: aplikacja odbiera plik
-            `update.json` na głównej gałąży zamiast endpointu `releases/latest`.
+            \`update.json\` na głównej gałąży zamiast endpointu \`releases/latest\`.
             Nowa wersja jest widoczna za moment, bez czekania na publikację
             release'a.
-          - Manifest `update.json` w repo z wersją, adresem pobierania i
+          - Manifest \`update.json\` w repo z wersją, adresem pobierania i
             notatkami; workflow CI automatycznie odświeża go przy zmianie wersji.
           - Workflow release uproszczony do Windows — publikacja nie blokuje się
             na kolejkę macOS.
 
           ## Instalacja (Windows, okno + zasobnik)
-          1. Pobierz i uruchom `medal-desktop-setup.exe` — instalator bez UAC
+          1. Pobierz i uruchom \`medal-desktop-setup.exe\` — instalator bez UAC
              tworzy skrót w menu Start, opcjonalny skrót na pulpicie i
              deinstalator.
-          2. W oknie: **Start → Uruchom bufor**, w grze `F8` zapisuje klip.
+          2. W oknie: **Start → Uruchom bufor**, w grze \`F8\` zapisuje klip.
           3. Aktualizacje: zakładka **Aktualizacje** albo
-             `medal-desktop.exe --update-check`.
-          "@
-          $notes | Out-File -Encoding utf8 notes.md
-          Get-Content notes.md
+             \`medal-desktop.exe --update-check\`.
+          EOF
+          cat notes.md
 
       - name: Opublikuj wydanie
         shell: pwsh
