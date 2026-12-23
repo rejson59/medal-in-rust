@@ -1693,7 +1693,7 @@ impl App {
 
         // Miniatura/klatka podglądu 16:9 po lewej.
         let preview_top = area.top + bar_h + self.px(14);
-        let preview_h = ((area.bottom - preview_top - self.px(140)).max(self.px(150)) as f32 * 0.8) as i32;
+        let preview_h = ((area.bottom - preview_top - self.px(180)).max(self.px(150)) as f32 * 0.8) as i32;
         let preview_w = ((preview_h as f32) * 16.0 / 9.0) as i32;
         let preview_w = preview_w.min(area.width() - self.px(320)).max(self.px(200));
         let preview = Rect::new(area.left, preview_top, area.left + preview_w, preview_top + preview_h);
@@ -1788,7 +1788,7 @@ impl App {
 
         // Edytor: oś czasu z uchwytami (przeciąganie) + akcje pod spodem.
         let trim_top = preview.bottom + self.px(18);
-        let trim = Rect::new(area.left, trim_top, area.right, trim_top + self.px(124));
+        let trim = Rect::new(area.left, trim_top, area.right, trim_top + self.px(160));
         self.card(p, trim);
         p.label(
             self.fonts.body_strong,
@@ -1906,6 +1906,51 @@ impl App {
             true,
             None,
         );
+
+        // Opcje eksportu: dokładność cięcia i dźwięk.
+        let opt_y = trim.top + self.px(126);
+        let opt_h = self.px(26);
+        let mut ox = trim.left + self.px(16);
+        let precise_label = "Dokładne cięcie";
+        let w = p.text_width(self.fonts.small, precise_label) + self.px(24);
+        self.toggle_chip(
+            p,
+            Rect::new(ox, opt_y, ox + w, opt_y + opt_h),
+            precise_label,
+            Action::ToggleTrimPrecise,
+            self.trim_precise,
+        );
+        ox += w + self.px(8);
+
+        let mute_label = "Bez dźwięku";
+        let w = p.text_width(self.fonts.small, mute_label) + self.px(24);
+        self.toggle_chip(
+            p,
+            Rect::new(ox, opt_y, ox + w, opt_y + opt_h),
+            mute_label,
+            Action::ToggleTrimMuteAll,
+            self.trim_mute_all,
+        );
+        ox += w + self.px(8);
+
+        if self.snapshot.engine.audio_separate {
+            let mic_label = "Bez mikrofonu";
+            let w = p.text_width(self.fonts.small, mic_label) + self.px(24);
+            self.toggle_chip(
+                p,
+                Rect::new(ox, opt_y, ox + w, opt_y + opt_h),
+                mic_label,
+                Action::ToggleTrimMuteMic,
+                self.trim_mute_mic && !self.trim_mute_all,
+            );
+        } else {
+            p.label(
+                self.fonts.small,
+                "Aby odcinać sam mikrofon: audio.mix = separate",
+                Rect::new(ox, opt_y, trim.right - self.px(16), opt_y + opt_h),
+                palette.text_muted,
+            );
+        }
 
         // Pasek dolny: ścieżka + stan.
         let footer = Rect::new(trim.bottom + self.px(12), trim.bottom + self.px(12), area.right, area.bottom);

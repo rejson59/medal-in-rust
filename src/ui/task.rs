@@ -889,7 +889,14 @@ pub fn share_clip(bus: &Arc<Bus>, path: PathBuf) {
 }
 
 /// Przycina klip w tle (`medal trim` bez uruchamiania procesu — wprost z biblioteki).
-pub fn trim_clip(bus: &Arc<Bus>, path: PathBuf, from: f64, to: f64, title: String) {
+pub fn trim_clip(
+    bus: &Arc<Bus>,
+    path: PathBuf,
+    from: f64,
+    to: f64,
+    title: String,
+    opts: crate::share::TrimOptions,
+) {
     let bus = Arc::clone(bus);
     spawn(move || {
         let (_, loaded) = load_config();
@@ -907,7 +914,7 @@ pub fn trim_clip(bus: &Arc<Bus>, path: PathBuf, from: f64, to: f64, title: Strin
         } else {
             Some(title.trim())
         };
-        match crate::share::trim(&ffmpeg, &path, from, end, title) {
+        match crate::share::trim_with_options(&ffmpeg, &cfg, &path, from, end, title, opts) {
             Ok(out) => {
                 let bytes = out.metadata().map(|meta| meta.len()).unwrap_or_default();
                 bus.post(Event::Saved(Ok(SavedClip {

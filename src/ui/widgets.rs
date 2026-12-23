@@ -364,6 +364,28 @@ impl App {
         p.label(self.fonts.small, text, inner, fg);
     }
 
+    /// Klikalny przełącznik w kształcie kafelka (włączony = akcent).
+    pub fn toggle_chip(
+        &mut self,
+        p: &mut Painter,
+        rect: Rect,
+        text: &str,
+        action: Action,
+        active: bool,
+    ) {
+        let palette = self.palette;
+        let hover = ease(self.hit(rect, action, true));
+        let (fg, bg) = if active {
+            (palette.window, theme::mix(palette.accent, palette.accent_hover, hover))
+        } else {
+            (
+                palette.text_soft,
+                theme::mix(palette.surface_alt, palette.hover, hover),
+            )
+        };
+        self.chip(p, rect, text, fg, bg);
+    }
+
     pub fn text_block(
         &mut self,
         p: &mut Painter,

@@ -191,6 +191,12 @@ pub enum Action {
     SetTrim(f64),
     /// Odetnij wybrany zakres i zapisz nowy klip.
     TrimClip(usize),
+    /// Dokładne cięcie co do klatki vs szybkie kopiowanie strumieni.
+    ToggleTrimPrecise,
+    /// Eksport wycinka bez dźwięku.
+    ToggleTrimMuteAll,
+    /// Eksport wycinka bez mikrofonu (druga ścieżka audio).
+    ToggleTrimMuteMic,
     /// Uchwyt początku wycinka na timeline (przeciąganie).
     TrimHandleStart,
     /// Uchwyt końca wycinka na timeline (przeciąganie).
@@ -502,6 +508,12 @@ pub struct App {
     /// Zakres przycinania na karcie klipu (sekundy).
     pub trim_from: f64,
     pub trim_to: f64,
+    /// Dokładne cięcie (re-kodowanie) zamiast szybkiego `-c copy`.
+    pub trim_precise: bool,
+    /// Eksport bez dźwięku.
+    pub trim_mute_all: bool,
+    /// Eksport bez drugiej ścieżki audio (mikrofonu).
+    pub trim_mute_mic: bool,
     /// Filtr biblioteki (wpisany w polu szukania).
     pub search: String,
     /// Aktywnie edytowane pole tekstowe (jeśli jakieś).
@@ -626,6 +638,9 @@ impl App {
             thumbnails: super::image::Thumbnails::new(),
             trim_from: 0.0,
             trim_to: 15.0,
+            trim_precise: true,
+            trim_mute_all: false,
+            trim_mute_mic: false,
             search: String::new(),
             editing: None,
             album: None,
@@ -1161,13 +1176,28 @@ impl App {
                     if to <= from + 0.2 {
                         self.set_toast("Zakres przycinania jest pusty.", ToastKind::Error);
                     } else {
-                        task::trim_clip(&self.bus, path, from, to, String::new());
+                        let opts = crate::share::TrimOptions {
+                            precise: self.trim_precise,
+                            mute_audio: self.trim_mute_all,
+                            mute_mic: self.trim_mute_mic && !self.trim_mute_all,
+                        };
+                        let mode = if opts.precise { "dokładnie" } else { "szybko" };
+                        task::trim_clip(&self.bus, path, from, to, String::new(), opts);
                         self.set_toast(
-                            format!("Przycinam klip: {:.1} s – {:.1} s…", from, to),
+                            format!("Przycinam klip ({mode}): {:.1} s – {:.1} s…", from, to),
                             ToastKind::Info,
                         );
                     }
                 }
+            }
+            Action::ToggleTrimPrecise => {
+                self.trim_precise = !self.trim_precise;
+            }
+            Action::ToggleTrimMuteAll => {
+                self.trim_mute_all = !self.trim_mute_all;
+            }
+            Action::ToggleTrimMuteMic => {
+                self.trim_mute_mic = !self.trim_mute_mic;
             }
             Action::TrimHandleStart => {
                 self.dragging_trim = Some(TrimHandle::Start);

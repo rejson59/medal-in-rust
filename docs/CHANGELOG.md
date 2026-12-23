@@ -18,6 +18,9 @@ Windows i paczkę z plikami `.sha256` w
   własne reguły typu `Zabicie=killed`, bez wtyczek i bez wysyłania online.
 - **Złoty środek dla jakości**: automatyczne obniżenie przy przeciążeniu
   i przywrócenie po 20 s zapasu (histereza 1.15x / 1.6x).
+- **Dokładne cięcie i dźwięk w oknie (Windows)**: przełącznik „Dokładne cięcie”
+  (co do klatki, GPU przed CPU) oraz „Bez dźwięku” / „Bez mikrofonu” przy
+  eksporcie wycinka.
 
 ## [1.9.3] — 2026-12-19
 

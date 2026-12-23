@@ -422,6 +422,103 @@ pub fn resolve_clip(cfg: &Config, request: &str) -> Result<PathBuf, String> {
     }
 }
 
+/// Opcje eksportu wycinka (używane przez okno aplikacji).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TrimOptions {
+    /// Dokładne cięcie co do klatki (re-kodowanie wideo) zamiast `-c copy`.
+    pub precise: bool,
+    /// Usuwa cały dźwięk z wyciętego klipu.
+    pub mute_audio: bool,
+    /// Usuwa drugą ścieżkę audio (mikrofon) — wymaga `audio.mix = separate`.
+    pub mute_mic: bool,
+}
+
+/// Wybiera najszybszy dostępny koder H.264 do dokładnego cięcia (GPU przed CPU).
+fn precise_encoder(ff: &Ffmpeg, cfg: &Config) -> ffmpeg::EncoderKind {
+    [
+        ffmpeg::EncoderKind::NvencH264,
+        ffmpeg::EncoderKind::AmfH264,
+        ffmpeg::EncoderKind::QsvH264,
+        ffmpeg::EncoderKind::X264,
+    ]
+    .into_iter()
+    .find(|kind| ff.encoder_works(*kind, cfg))
+    .unwrap_or(ffmpeg::EncoderKind::X264)
+}
+
+fn encoder_args(kind: ffmpeg::EncoderKind, quality: u32) -> Vec<String> {
+    let q = quality.to_string();
+    match kind {
+        ffmpeg::EncoderKind::NvencH264 => vec![
+            "-c:v", "h264_nvenc", "-cq", &q, "-preset", "p4", "-pix_fmt", "yuv420p",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect(),
+        ffmpeg::EncoderKind::AmfH264 => vec![
+            "-c:v", "h264_amf", "-qp", &q, "-pix_fmt", "yuv420p",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect(),
+        ffmpeg::EncoderKind::QsvH264 => vec![
+            "-c:v", "h264_qsv", "-global_quality", &q, "-pix_fmt", "yuv420p",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect(),
+        _ => vec![
+            "-c:v", "libx264", "-crf", &q, "-preset", "veryfast", "-pix_fmt", "yuv420p",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect(),
+    }
+}
+
+/// Czysta funkcja budująca argumenty FFmpeg dla wycinka `[from, from+duration)`.
+/// `-i <source>` i `<out>` dopisuje wywołujący.
+pub fn trim_args(
+    from: f64,
+    duration: Option<f64>,
+    opts: &TrimOptions,
+    video_args: &[String],
+) -> Vec<String> {
+    let mut args: Vec<String> = ["-hide_banner", "-v", "error", "-y", "-nostdin"]
+        .into_iter()
+        .map(String::from)
+        .collect();
+    if from > 0.0 {
+        args.push("-ss".into());
+        args.push(format!("{:.3}", from));
+    }
+    args.push("-i".into());
+    if let Some(duration) = duration {
+        args.push("-t".into());
+        args.push(format!("{:.3}", duration));
+    }
+    if opts.mute_audio {
+        args.push("-map".into());
+        args.push("0:v:0".into());
+        args.push("-an".into());
+    } else {
+        // Przy osobnych ścieżkach pierwsza to gra, druga to mikrofon.
+        if opts.mute_mic {
+            args.extend(["-map", "0:v:0", "-map", "0:a:0"].into_iter().map(String::from));
+        } else {
+            args.extend(["-map", "0"].into_iter().map(String::from));
+        }
+        if opts.precise {
+            args.extend(video_args.iter().cloned());
+            args.extend(["-c:a", "copy"].into_iter().map(String::from));
+        } else {
+            args.extend(["-c", "copy"].into_iter().map(String::from));
+        }
+    }
+    args.extend(["-movflags", "+faststart"].into_iter().map(String::from));
+    args
+}
+
 /// Cuts `[from, to)` out of a saved clip. Stream copy: no re-encode, so the
 /// cut snaps to the nearest keyframe (at most one GOP earlier).
 pub fn trim(
@@ -430,6 +527,27 @@ pub fn trim(
     from: f64,
     to: Option<f64>,
     title: Option<&str>,
+) -> Result<PathBuf, String> {
+    trim_with_options(
+        ff,
+        &Config::default(),
+        source,
+        from,
+        to,
+        title,
+        TrimOptions::default(),
+    )
+}
+
+/// Eksport wycinka z opcjami dokładności i dźwięku.
+pub fn trim_with_options(
+    ff: &Ffmpeg,
+    cfg: &Config,
+    source: &Path,
+    from: f64,
+    to: Option<f64>,
+    title: Option<&str>,
+    opts: TrimOptions,
 ) -> Result<PathBuf, String> {
     let from = from.max(0.0);
     let duration = match to {
@@ -441,24 +559,34 @@ pub fn trim(
         .file_stem()
         .map(|stem| stem.to_string_lossy().to_string())
         .unwrap_or_else(|| String::from("clip"));
-    let suffix = match title {
+    let mut suffix = match title {
         Some(title) => fsutil::sanitize_title(title),
         None => match duration {
             Some(duration) => format!("trim-{:.0}-{:.0}", from, from + duration),
             None => format!("trim-od-{:.0}", from),
         },
     };
-    let out = source.with_file_name(format!("{}_{}.mp4", stem, suffix));
+    if opts.precise {
+        suffix.push_str("-dokladny");
+    }
+    if opts.mute_audio {
+        suffix.push_str("-bez-dzwieku");
+    } else if opts.mute_mic {
+        suffix.push_str("-bez-mikrofonu");
+    }
+    let out = fsutil::unique_path(
+        source.parent().unwrap_or_else(|| Path::new(".")),
+        &format!("{}_{}", stem, suffix),
+        "mp4",
+    );
+    let video_args = if opts.precise {
+        encoder_args(precise_encoder(ff, cfg), cfg.quality)
+    } else {
+        Vec::new()
+    };
     let mut command = Command::new(&ff.path);
-    command.args(["-hide_banner", "-v", "error", "-y", "-nostdin"]);
-    if from > 0.0 {
-        command.arg("-ss").arg(format!("{:.3}", from));
-    }
-    command.arg("-i").arg(source);
-    if let Some(duration) = duration {
-        command.arg("-t").arg(format!("{:.3}", duration));
-    }
-    command.args(["-map", "0", "-c", "copy", "-movflags", "+faststart"]);
+    command.args(trim_args(from, duration, &opts, &video_args));
+    command.arg(source);
     command.arg(&out);
     let output = command
         .output()
@@ -769,5 +897,44 @@ mod tests {
         assert_eq!(parse_index("last", 3), Some(0));
         assert_eq!(parse_index("2", 3), Some(1));
         assert_eq!(parse_index("9", 3), None);
+    }
+
+    #[test]
+    fn trim_args_keep_fast_copy_by_default() {
+        let args = trim_args(2.5, Some(10.0), &TrimOptions::default(), &[]);
+        assert!(args.windows(2).any(|w| w[0] == "-ss" && w[1] == "2.500"));
+        assert!(args.windows(2).any(|w| w[0] == "-t" && w[1] == "10.000"));
+        assert!(args.windows(2).any(|w| w[0] == "-c" && w[1] == "copy"));
+    }
+
+    #[test]
+    fn trim_args_precise_and_audio_options() {
+        let video = vec!["-c:v".into(), "h264_nvenc".into(), "-cq".into(), "21".into()];
+        let args = trim_args(
+            1.0,
+            Some(4.0),
+            &TrimOptions {
+                precise: true,
+                mute_audio: false,
+                mute_mic: true,
+            },
+            &video,
+        );
+        assert!(args.windows(2).any(|w| w[0] == "-map" && w[1] == "0:v:0"));
+        assert!(args.windows(2).any(|w| w[0] == "-map" && w[1] == "0:a:0"));
+        assert!(args.windows(2).any(|w| w[0] == "-c:v" && w[1] == "h264_nvenc"));
+        assert!(args.windows(2).any(|w| w[0] == "-c:a" && w[1] == "copy"));
+
+        let muted = trim_args(
+            0.0,
+            None,
+            &TrimOptions {
+                mute_audio: true,
+                ..TrimOptions::default()
+            },
+            &[],
+        );
+        assert!(muted.contains(&String::from("-an")));
+        assert!(!muted.contains(&String::from("-ss")));
     }
 }
