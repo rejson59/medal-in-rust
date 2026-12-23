@@ -2824,7 +2824,9 @@ pub fn run(options: Options) -> i32 {
                     }
                 }
             }
-            drop(mutex);
+            if let Some((handle, _)) = mutex {
+                win32::close_handle(handle);
+            }
             return 0;
         }
 

@@ -671,6 +671,18 @@ pub fn create_single_instance_mutex(name: &str) -> Option<(Handle, bool)> {
     }
 }
 
+/// Zamyka uchwyt jądra (np. mutex single-instance).
+#[cfg(windows)]
+pub fn close_handle(handle: Handle) {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn CloseHandle(handle: Handle) -> Bool;
+    }
+    unsafe {
+        CloseHandle(handle);
+    }
+}
+
 /// Szuka okna po nazwie klasy (żeby przywrócić już działającą instancję).
 #[cfg(windows)]
 pub fn find_window(class: &str) -> Hwnd {

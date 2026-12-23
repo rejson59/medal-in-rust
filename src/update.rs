@@ -605,7 +605,10 @@ fn fill_download(release: &mut Release, value: &Json) {
         release.download_url = Some(url.to_string());
         release.size = value.get("size").and_then(|v| v.as_u64());
         release.sha256 = value.get("sha256").and_then(|v| v.as_string());
-        release.download_name = value.get("name").and_then(|v| v.as_string());
+        release.download_name = value
+            .get("download_name")
+            .or_else(|| value.get("name"))
+            .and_then(|v| v.as_string());
     }
     if let Some(assets) = value.get("assets").and_then(|v| v.as_array()) {
         if let Some((name, url, size, sha)) = prefer_installer(assets) {
