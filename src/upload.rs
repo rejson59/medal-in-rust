@@ -282,7 +282,7 @@ pub fn list_publications(_cfg: &Config) -> Vec<Publication> {
     entries
 }
 
-fn write_history(entries: &[Publication]) -> std::io::Result<()> {
+fn write_history(entries: &[Publication]) -> std::io::Result<PathBuf> {
     let path = history_file();
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
@@ -293,7 +293,7 @@ fn write_history(entries: &[Publication]) -> std::io::Result<()> {
             body.push_str(",\n");
         }
         body.push_str(&format!(
-            "{{\n    \"title\": \"{}\",\n    \"clip\": \"{}\",\n    \"url\": \"{}\",\n    \"object\": \"{}\",\n    \"bytes\": {},\n    \"at\": \"{}\",\n    \"unix\": {}\n  }",
+            "{{\n    \"title\": \"{}\",\n    \"clip\": \"{}\",\n    \"url\": \"{}\",\n    \"object\": \"{}\",\n    \"bytes\": {},\n    \"at\": \"{}\",\n    \"unix\": {}\n  }}",
             escape(&entry.title),
             escape(&entry.clip),
             escape(&entry.url),
@@ -307,7 +307,8 @@ fn write_history(entries: &[Publication]) -> std::io::Result<()> {
     // Atomyczny zapis: plik tymczasowy, potem przemianowanie (jak aktualizator).
     let temp = path.with_extension("json.part");
     std::fs::write(&temp, &body)?;
-    std::fs::rename(&temp, &path)
+    std::fs::rename(&temp, &path)?;
+    Ok(path)
 }
 
 fn json_str(block: &str, key: &str) -> Option<String> {

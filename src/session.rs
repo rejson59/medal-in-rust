@@ -684,8 +684,11 @@ pub fn run(cfg: Config) -> i32 {
 
         if wait_for_game {
             // OCZEKIWANIE: bufor nie nagrywa, dopóki nie uruchomiona gra z auto-start.
+            // `wait_for_game` ustawiamy na false na pierwszym wyjściu z pętli,
+            // a wartość jest odczytywana tuż po pętli — brak ostrzeżeń o marnowaniu.
             active_profile = None;
             let mut waited = 0u32;
+            let mut stopped = false;
             while !crate::signals::interrupted() {
                 match rx.recv_timeout(Duration::from_millis(500)) {
                     Ok(ipc::Command::Quit) => {
@@ -693,33 +696,39 @@ pub fn run(cfg: Config) -> i32 {
                         break;
                     }
                     Ok(ipc::Command::Restart) => {
-                        wait_for_game = false;
-                        break;
+                        stopped = true;
                     }
                     Err(_) => {}
                 }
-                if let Some(process) = game::foreground_process() {
-                    if let Some(profile) = cfg.profile_for(&process) {
-                        if profile.auto_start == Some(true) {
-                            println!(
-                                "[medal] gra „{}” z auto-start uruchomiona — zaczynam nagrywanie",
-                                profile.process
-                            );
-                            wait_for_game = false;
-                            active_profile = Some(profile.process.clone());
-                            break;
+                if !stopped {
+                    if let Some(process) = game::foreground_process() {
+                        if let Some(profile) = cfg.profile_for(&process) {
+                            if profile.auto_start == Some(true) {
+                                println!(
+                                    "[medal] gra „{}” z auto-start uruchomiona — zaczynam nagrywanie",
+                                    profile.process
+                                );
+                                active_profile = Some(profile.process.clone());
+                                stopped = true;
+                            }
                         }
                     }
                 }
                 waited = waited.wrapping_add(1);
+                if stopped || quit {
+                    break;
+                }
                 if waited % 60 == 0 && waited > 0 {
                     println!("[medal] bufor czeka na grę z auto-start…");
                 }
             }
+            wait_for_game = !stopped;
             if quit {
                 break;
             }
-            continue;
+            if wait_for_game {
+                continue;
+            }
         }
 
         if let Some(process) = switch_to {
