@@ -123,7 +123,9 @@ rules = "Zabicie=killed|zabito; Głowa=headshot; Wygrana=victory"
 Obserwator czyta tylko **nowe** linie od końca pliku (nie odtwarza starej historii),
 pilnuje odstępu `cooldown` i obsługuje obracanie logów. Domyślnie jest wyłączony.
 W oknie `medal-desktop` włącza się go przełącznikiem **Auto-klip ON/OFF** na pasku
-tytułu lub na stronie „Gry” (tam też wybierasz długość klipu: 15/30/60 s).
+tytułu. Na stronie **Gry** możesz wybrać gotowe ustawienia dla CS2/CS:GO, Dota 2
+albo dowolnej gry z angielskim logiem, wskazać plik lub folder z logiem
+(i sprawdzić, czy program go widzi) oraz ustawić długość klipu: 15/30/60 s.
 
 ## Aplikacja okienkowa `medal-desktop` (Windows)
 

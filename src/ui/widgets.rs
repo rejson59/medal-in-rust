@@ -632,9 +632,9 @@ impl App {
         }
     }
 
-    /// Ikona w zaokrąglonem kafelku, jak w oryginalnym kliencie Medal:
-    /// kafelek (tlo + ramka) i ikona w akcencie limonkowym wewnatrz.
-    /// `active` = kafelek wypełniony akcentem, ikona ciemna.
+    /// Ikona w zaokrąglonym kafelku, jak w oryginalnym kliencie Medal:
+    /// kafelek (tło + ramka) i ikona w akcencie limonkowym wewnątrz.
+    /// `active` = limonkowa ramka wokół ciemnego kafelka.
     pub fn icon_tile(&mut self, p: &mut Painter, rect: Rect, icon: Icon, active: bool) {
         let palette = self.palette;
         let radius = (rect.height() * 3 / 10).max(self.px(4));

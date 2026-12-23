@@ -10,6 +10,7 @@ use super::app::{
     human_bytes, human_ms, Action, Album, App, Icon, MenuKind, Page, Sort, UpdateUi, Visibility,
 };
 use crate::share;
+use std::path::Path;
 use super::draw::Painter;
 use super::theme::{self, Mode};
 use super::win32::{self, Point, Rect};
@@ -510,15 +511,16 @@ impl App {
         );
         self.toggle(p, toggle, detect, Action::ToggleGameDetect);
 
-        // Auto-klip: przełącznik z paska tytułu + ustawienia w jednym miejscu.
+        // Auto-klip: gotowe ustawienia gier, ścieżka logu i włącznik z paska tytułu.
         let auto_card = Rect::new(
             area.left,
             card.bottom + self.px(12),
             area.right,
-            card.bottom + self.px(124),
+            card.bottom + self.px(236),
         );
         self.card(p, auto_card);
         let auto_on = self.snapshot.engine.auto_clip_enabled;
+        let preset = crate::auto_clip::preset_for_rules(&self.snapshot.engine.auto_clip_rules);
         p.label(
             self.fonts.body_strong,
             "Auto-klip z logu gry",
@@ -552,16 +554,17 @@ impl App {
             auto_on,
             Action::ToggleAutoClip,
         );
+
+        let row_h = self.px(28);
         let mut ax = auto_card.left + self.px(16);
         let row_y = auto_card.top + self.px(68);
-        let row_h = self.px(28);
         p.label(
             self.fonts.small,
-            "Długość klipu:",
-            Rect::new(ax, row_y, ax + self.px(92), row_y + row_h),
+            "Długość:",
+            Rect::new(ax, row_y, ax + self.px(68), row_y + row_h),
             palette.text_soft,
         );
-        ax += self.px(96);
+        ax += self.px(72);
         for seconds in [15.0, 30.0, 60.0] {
             let label = format!("{:.0} s", seconds);
             let width = p.text_width(self.fonts.small, &label) + self.px(24);
@@ -580,17 +583,6 @@ impl App {
             );
             ax += width + self.px(8);
         }
-        let log_hint = if self.snapshot.engine.auto_clip_log.trim().is_empty() {
-            "Log gry: ustaw auto_clip.log w medal.toml"
-        } else {
-            "Log gry: ustawiony w medal.toml"
-        };
-        p.label(
-            self.fonts.small,
-            log_hint,
-            Rect::new(ax + self.px(8), row_y, auto_card.right - self.px(140), row_y + row_h),
-            palette.text_muted,
-        );
         self.button(
             p,
             Rect::new(
@@ -604,6 +596,123 @@ impl App {
             super::widgets::ButtonKind::Ghost,
             true,
             None,
+        );
+
+        // Gotowe zestawy reguł: kliknięcie wpisuje je do medal.toml.
+        let preset_y = auto_card.top + self.px(106);
+        let mut px = auto_card.left + self.px(16);
+        p.label(
+            self.fonts.small,
+            "Gotowa gra:",
+            Rect::new(px, preset_y, px + self.px(80), preset_y + row_h),
+            palette.text_soft,
+        );
+        px += self.px(84);
+        for item in crate::auto_clip::PRESETS {
+            let width = p.text_width(self.fonts.small, item.label) + self.px(24);
+            if px + width > auto_card.right - self.px(16) {
+                break;
+            }
+            self.button(
+                p,
+                Rect::new(px, preset_y, px + width, preset_y + row_h),
+                item.label,
+                Action::ApplyAutoClipPreset(item.id.to_string()),
+                if preset.map(|current| current.id) == Some(item.id) {
+                    super::widgets::ButtonKind::Primary
+                } else {
+                    super::widgets::ButtonKind::Ghost
+                },
+                true,
+                None,
+            );
+            px += width + self.px(8);
+        }
+        let own_w = p.text_width(self.fonts.small, "Własne reguły") + self.px(24);
+        if px + own_w <= auto_card.right - self.px(16) {
+            self.button(
+                p,
+                Rect::new(px, preset_y, px + own_w, preset_y + row_h),
+                "Własne reguły",
+                Action::OpenConfigFile,
+                if preset.is_none() {
+                    super::widgets::ButtonKind::Primary
+                } else {
+                    super::widgets::ButtonKind::Ghost
+                },
+                true,
+                None,
+            );
+        }
+
+        // Ścieżka do logu (plik albo folder) + natychmiastowa informacja, co wykryto.
+        let log_y = auto_card.top + self.px(146);
+        let log_h = self.px(32);
+        p.label(
+            self.fonts.small,
+            "Log gry:",
+            Rect::new(
+                auto_card.left + self.px(16),
+                log_y,
+                auto_card.left + self.px(80),
+                log_y + log_h,
+            ),
+            palette.text_soft,
+        );
+        let check_w = self.px(92);
+        let log_value = self.snapshot.engine.auto_clip_log.clone();
+        self.text_field(
+            p,
+            Rect::new(
+                auto_card.left + self.px(84),
+                log_y,
+                auto_card.right - check_w - self.px(24),
+                log_y + log_h,
+            ),
+            super::app::Field::AutoClipLog,
+            &log_value,
+            "Plik .log albo folder z logami",
+            Action::Edit(super::app::Field::AutoClipLog),
+        );
+        self.button(
+            p,
+            Rect::new(
+                auto_card.right - check_w - self.px(16),
+                log_y,
+                auto_card.right - self.px(16),
+                log_y + log_h,
+            ),
+            "Sprawdź",
+            Action::CheckAutoClipLog,
+            super::widgets::ButtonKind::Ghost,
+            true,
+            None,
+        );
+        let active_log = crate::auto_clip::active_log_file(Path::new(
+            self.snapshot.engine.auto_clip_log.trim(),
+        ));
+        let status = match (&active_log, preset) {
+            (Some(path), _) => format!(
+                "Gotowy log: {} — auto-klip zacznie działać po restarcie bufora.",
+                path.display()
+            ),
+            (None, Some(item)) => item.hint.to_string(),
+            (None, None) => String::from("Wybierz gotową grę powyżej albo wklej ścieżkę do logu."),
+        };
+        p.label(
+            self.fonts.small,
+            &status,
+            Rect::new(
+                auto_card.left + self.px(16),
+                auto_card.top + self.px(190),
+                auto_card.right - self.px(16),
+                auto_card.top + self.px(216),
+            ),
+            if active_log.is_some() {
+                palette.success
+            } else {
+                palette.text_muted
+            },
         );
 
         // Nagłówek listy profili + dodawanie gry z fokusu.

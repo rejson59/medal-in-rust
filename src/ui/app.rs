@@ -8,6 +8,7 @@
 
 #![allow(dead_code)]
 
+use std::path::PathBuf;
 use std::ptr;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -260,6 +261,10 @@ pub enum Action {
     ToggleAutoClip,
     /// Długość klipu przy auto-cięciu (15 / 30 / 60 s).
     SetAutoClipSeconds(f64),
+    /// Wybiera gotowy zestaw reguł auto-klipu dla gry.
+    ApplyAutoClipPreset(String),
+    /// Sprawdza, czy wskazany plik/folder z logiem zawiera aktywny log.
+    CheckAutoClipLog,
     /// Dodaj profil dla gry, która ma teraz fokus.
     AddGameProfile,
     /// Wybierz preset jakości obrazu (medal/medium/high/very_high/ultra).
@@ -300,6 +305,8 @@ pub enum Field {
     UploadKey,
     /// Nazwa bucketa.
     UploadBucket,
+    /// Plik albo folder z logami gry dla auto-klipu (`auto_clip.log`).
+    AutoClipLog,
 }
 
 /// Kolekcja klipów (album) w bibliotece — liczona z metadanych, bez kopiowania plików.
@@ -1477,6 +1484,53 @@ impl App {
                     Err(error) => self.set_toast(error, ToastKind::Error),
                 }
             }
+            Action::ApplyAutoClipPreset(id) => {
+                let Some(preset) = crate::auto_clip::PRESETS
+                    .iter()
+                    .find(|preset| preset.id == id)
+                else {
+                    return;
+                };
+                let rules = preset.rules.to_string();
+                let suggested = if preset.id == "cs2"
+                    && self.snapshot.engine.auto_clip_log.trim().is_empty()
+                {
+                    crate::auto_clip::suggested_cs2_log()
+                        .map(|path| path.to_string_lossy().into_owned())
+                        .unwrap_or_default()
+                } else {
+                    String::new()
+                };
+                match task::edit_engine_config(|cfg| {
+                    cfg.auto_clip_rules = rules.clone();
+                    if !suggested.is_empty() {
+                        cfg.auto_clip_log = suggested.clone();
+                    }
+                }) {
+                    Ok(cfg) => {
+                        self.snapshot.engine = cfg;
+                        self.set_toast(
+                            format!("Gotowe reguły: {} — {}", preset.label, preset.hint),
+                            ToastKind::Success,
+                        );
+                        task::refresh(&self.bus);
+                    }
+                    Err(error) => self.set_toast(error, ToastKind::Error),
+                }
+            }
+            Action::CheckAutoClipLog => {
+                let target = PathBuf::from(self.snapshot.engine.auto_clip_log.trim());
+                match crate::auto_clip::active_log_file(&target) {
+                    Some(path) => self.set_toast(
+                        format!("Plik logu znaleziony: {}", path.display()),
+                        ToastKind::Success,
+                    ),
+                    None => self.set_toast(
+                        "Nie znalazłem jeszcze pliku .log pod tą ścieżką — sprawdź ścieżkę i uruchom grę z logowaniem.",
+                        ToastKind::Error,
+                    ),
+                }
+            }
             Action::SetQualityPreset(preset) => {
                 let captured = preset.clone();
                 match task::edit_engine_config(|cfg| cfg.quality_preset = captured) {
@@ -2532,6 +2586,16 @@ impl App {
                         }
                         Err(error) => self.set_toast(error, ToastKind::Error),
                     }
+                }
+            }
+            Field::AutoClipLog => {
+                match task::edit_engine_config(|cfg| cfg.auto_clip_log = text.clone()) {
+                    Ok(cfg) => {
+                        self.snapshot.engine = cfg;
+                        self.set_toast("Ścieżka do logu gry zapisana.", ToastKind::Success);
+                        task::refresh(&self.bus);
+                    }
+                    Err(error) => self.set_toast(error, ToastKind::Error),
                 }
             }
             Field::UploadUrl | Field::UploadKey | Field::UploadBucket => {

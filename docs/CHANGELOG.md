@@ -26,6 +26,9 @@ Windows i paczkę z plikami `.sha256` w
 - **Auto-klip z okna**: włącznik „Auto-klip ON/OFF” na pasku tytułu i na stronie
   „Gry” oraz wybór długości klipu (15/30/60 s); ustawienia zapisują się do
   `medal.toml`, obserwowanie logu startuje z buforem.
+- **Gotowe ustawienia auto-klipu dla gier** (CS2/CS:GO, Dota 2, inne gry z
+  angielskim logiem) — bez ręcznego wpisywania reguł, z polem na ścieżkę logu
+  i sprawdzeniem, czy program plik widzi.
 
 ## [1.9.3] — 2026-12-19
 
