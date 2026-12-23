@@ -243,14 +243,15 @@ impl App {
         } else {
             theme::mix(palette.text_muted, palette.text, t)
         };
-        let icon_size = self.px(16);
+        // Ikona w zaokrąglonem kafelku, jak w oryginalnym kliencie Medal.
+        let tile = self.px(28);
         let icon_rect = Rect::new(
-            rect.left + self.px(12),
-            rect.top + (rect.height() - icon_size) / 2,
-            rect.left + self.px(12) + icon_size,
-            rect.top + (rect.height() + icon_size) / 2,
+            rect.left + self.px(10),
+            rect.top + (rect.height() - tile) / 2,
+            rect.left + self.px(10) + tile,
+            rect.top + (rect.height() + tile) / 2,
         );
-        self.icon(p, icon_rect, page.icon(), if active { palette.accent } else { color });
+        self.icon_tile(p, icon_rect, page.icon(), active);
         let text_rect = Rect::new(
             icon_rect.right + self.px(10),
             rect.top,
@@ -573,6 +574,33 @@ impl App {
                 p.stroke(body, color, thin);
             }
         }
+    }
+
+    /// Ikona w zaokrąglonem kafelku, jak w oryginalnym kliencie Medal:
+    /// kafelek (tlo + ramka) i ikona w akcencie limonkowym wewnatrz.
+    /// `active` = kafelek wypełniony akcentem, ikona ciemna.
+    pub fn icon_tile(&mut self, p: &mut Painter, rect: Rect, icon: Icon, active: bool) {
+        let palette = self.palette;
+        let radius = (rect.height() * 3 / 10).max(self.px(4));
+        if active {
+            p.card(rect, radius, palette.accent, palette.accent);
+            // Ikona na jasnym akcencie — ciemny kolor glyfu.
+            let glyph = self.px(16).min(rect.width() - self.px(6)).min(rect.height() - self.px(6));
+            let inner = self.center_inset(rect, glyph);
+            self.icon(p, inner, icon, palette.on_accent);
+        } else {
+            p.card(rect, radius, palette.icon_tile, palette.icon_tile_border);
+            let glyph = self.px(16).min(rect.width() - self.px(6)).min(rect.height() - self.px(6));
+            let inner = self.center_inset(rect, glyph);
+            self.icon(p, inner, icon, palette.accent);
+        }
+    }
+
+    /// Wysrodkuje podany rozmiar w rect (ma wymiar <= rect).
+    fn center_inset(&self, rect: Rect, size: i32) -> Rect {
+        let x = rect.left + (rect.width() - size) / 2;
+        let y = rect.top + (rect.height() - size) / 2;
+        Rect::new(x, y, x + size, y + size)
     }
 
     /// Linia oddzielająca sekcje (cieńsza niż ramka karty).

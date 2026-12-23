@@ -10,8 +10,8 @@
   --text: #ececf1;
   --text-soft: #b9b9c4;
   --text-muted: #8c8c99;
-  --accent: #7c5cff;
-  --accent-soft: rgba(124, 92, 255, 0.14);
+  --accent: #b8e63c;
+  --accent-soft: rgba(184, 230, 60, 0.14);
   --radius: 14px;
   --radius-sm: 9px;
   --max: 1080px;
@@ -30,8 +30,8 @@
     --text: #16161a;
     --text-soft: #43434c;
     --text-muted: #6b6b76;
-    --accent: #5a3be0;
-    --accent-soft: rgba(90, 59, 224, 0.1);
+    --accent: #4e7d12;
+    --accent-soft: rgba(78, 125, 18, 0.1);
   }
 }
 
@@ -151,7 +151,7 @@ h1 {
   transition: background-color 120ms ease, border-color 120ms ease, transform 120ms ease;
 }
 
-.button.primary { background: var(--accent); color: #fff; }
+.button.primary { background: var(--accent); color: #121212; }
 .button.primary:hover { background: color-mix(in srgb, var(--accent) 88%, #fff); }
 .button.ghost { border-color: var(--line-strong); color: var(--text); }
 .button.ghost:hover { border-color: var(--text-muted); background: var(--bg-elevated); }

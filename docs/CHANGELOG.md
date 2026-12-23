@@ -3,6 +3,19 @@
 Wersjonowanie: `MAJOR.MINOR.PATCH` — każda wersja to gotowe binarki w
 [Releases](https://github.com/rejson59/medal-in-rust/releases) z `SHA256SUMS.txt`.
 
+## [1.9.2] — 2026-12-19
+
+**Wygląd zgodny z oryginalnym klientem Medal**
+
+- **Akcent limonkowy `#b8e63c`** — prawdziwy akcent klienta Medal (zamiast
+  fioletu). Tego samego koloru używa logo i ikony oryginału.
+- **Ikony w zaokrąglonych kafelkach** — ikony nawigacji bocznej teraz
+  renderowane są wewnątrz zaokrąglonych kafelków (tło + ramka + ikona w
+  akcencie), dokładnie jak w oryginalnym kliencie Medal. Aktywny wybór
+  ma kafelek wypełniony akcentem z ciemną ikoną.
+- **Spójna akcent limonkowy na całym UI** (przyciski, aktywne stany) i na
+  stronie promocyjnej.
+
 ## [1.9.1] — 2026-12-19
 
 **Naprawa krytyczna: FFmpeg nie uruchamiający się na Windows**

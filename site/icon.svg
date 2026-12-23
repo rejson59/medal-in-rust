@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" role="img" aria-label="medal">
   <rect width="32" height="32" rx="8" fill="#16161b"/>
-  <rect x="9" y="9" width="14" height="14" rx="4" fill="none" stroke="#7c5cff" stroke-width="1.6"/>
-  <circle cx="16" cy="16" r="3" fill="#7c5cff"/>
+  <rect x="9" y="9" width="14" height="14" rx="4" fill="none" stroke="#b8e63c" stroke-width="1.6"/>
+  <circle cx="16" cy="16" r="3" fill="#b8e63c"/>
 </svg>
