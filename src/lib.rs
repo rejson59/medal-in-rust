@@ -34,6 +34,7 @@ pub mod selftest;
 pub mod session;
 pub mod setup;
 pub mod share;
+pub mod sha256;
 pub mod signals;
 pub mod stats;
 pub mod tray;

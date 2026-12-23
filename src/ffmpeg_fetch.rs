@@ -80,17 +80,44 @@ pub fn download_and_install(
     std::fs::create_dir_all(&dir)
         .map_err(|error| format!("nie można utworzyć {}: {error}", dir.display()))?;
     let zip = dir.join("ffmpeg.zip");
-    crate::update::download(&url, &zip, progress).map_err(|error| error.message())?;
+    crate::update::download(&url, &zip, None, progress).map_err(|error| error.message())?;
 
-    let unpacked = dir.join("ffmpeg");
-    let _ = std::fs::remove_dir_all(&unpacked);
-    std::fs::create_dir_all(&unpacked)
-        .map_err(|error| format!("nie można utworzyć {}: {error}", unpacked.display()))?;
-    expand_archive(&zip, &unpacked)?;
+    // Rozpakowujemy do katalogu tymczasowego i podmieniamy dopiero po
+    // powodzeniu — błąd pobrania/rozpakowania nie zostawia użytkownika bez
+    // działającego FFmpeg.
+    let staged = dir.join("ffmpeg-new");
+    let _ = std::fs::remove_dir_all(&staged);
+    std::fs::create_dir_all(&staged)
+        .map_err(|error| format!("nie można utworzyć {}: {error}", staged.display()))?;
+    let result = (|| -> Result<PathBuf, String> {
+        expand_archive(&zip, &staged)?;
+        find_ffmpeg(&staged)
+            .ok_or_else(|| String::from("w rozpakowanym archiwum nie ma ffmpeg.exe"))
+    })();
+    let exe = match result {
+        Ok(exe) => exe,
+        Err(error) => {
+            let _ = std::fs::remove_dir_all(&staged);
+            return Err(error);
+        }
+    };
     let _ = std::fs::remove_file(&zip);
 
-    let exe = find_ffmpeg(&unpacked)
-        .ok_or_else(|| String::from("w rozpakowanym archiwum nie ma ffmpeg.exe"))?;
+    let unpacked = dir.join("ffmpeg");
+    let backup = dir.join("ffmpeg-old");
+    let _ = std::fs::remove_dir_all(&backup);
+    if unpacked.exists() {
+        std::fs::rename(&unpacked, &backup)
+            .map_err(|error| format!("nie można odsunąć poprzedniego FFmpeg: {error}"))?;
+    }
+    if let Err(error) = std::fs::rename(&staged, &unpacked) {
+        let _ = std::fs::rename(&backup, &unpacked);
+        let _ = std::fs::remove_dir_all(&staged);
+        return Err(format!("nie można zainstalować FFmpeg: {error}"));
+    }
+    let _ = std::fs::remove_dir_all(&backup);
+
+    let exe = unpacked.join(exe.strip_prefix(&staged).unwrap_or(exe.as_path()));
     Ok(exe)
 }
 

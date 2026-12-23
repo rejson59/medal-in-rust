@@ -6,7 +6,7 @@ okno nigdy nie blokuje się na FFmpeg, sieci ani zapisie klipu.
 
 ```
 ┌──────────────────────────────────────────────────────────────────────────┐
-│ ▮ medal   v1.5.0                                        ─   ▢   ✕        │  ← własny pasek tytułu
+│ ▮ medal   v1.9.3                                        ─   ▢   ✕        │  ← własny pasek tytułu
 ├──────────────┬───────────────────────────────────────────────────────────┤
 │ Start        │  Biblioteka                                               │
 │ Biblioteka   │  Wszystkie nagrania — miniatury, gry i linki              │
@@ -16,7 +16,7 @@ okno nigdy nie blokuje się na FFmpeg, sieci ani zapisie klipu.
 │              │  │   0:30    │ │   0:15    │ │   1:02    │   16:9 z GDI+  │
 │ ● Bufor      │  └───────────┘ └───────────┘ └───────────┘                │
 │ Motyw: …     │  ┌───────────┐ ┌───────────┐                              │
-│ wersja 1.6.0 │  │ ▷ Wiedźmin│ │ ▷ Bez gry │                              │
+│ wersja 1.9.3 │  │ ▷ Wiedźmin│ │ ▷ Bez gry │                              │
 └──────────────┴───────────────────────────────────────────────────────────┘
 ```
 
@@ -55,9 +55,8 @@ Program szuka `medal.exe` obok siebie (a potem w `PATH`), nigdy „w katalogu bi
   paletę w locie, bez restartu i bez białego błysku (ciemna ramka DWM ustawiana
   jest przed pierwszym `ShowWindow`).
 * Paleta jak w kliencie **medal.tv**: głęboka grafitowa baza (`#0E0E11`,
-  karty `#1A1A20`) i jeden **fioletowy akcent** (`#7C5CFF`, jasny wariant
-  `#5A3BE0`). Cienkie ramki 1 px, promienie 8–12 px, siatka 4 px, brak
-  gradientów i cieni.
+  karty `#1A1A20`) i jeden **limonkowy akcent** (`#b8e63c`). Cienkie ramki
+  1 px, promienie 8–12 px, siatka 4 px, brak gradientów i cieni.
 * Miniatury biblioteki to JPEG-i zapisywane przy każdym klipie; dekoduje je
   **GDI+** (`gdiplus.dll`, bez crate'ów) i skaluje `StretchBlt` z filtrem
   HALFTONE. Cache po ścieżce i czasie modyfikacji — przewijanie siatki nie
@@ -283,10 +282,11 @@ Dwa obsługiwane formaty źródła (pole `[updates] source` w `settings.toml`):
    `*-setup.exe`, potem `*.msi`, na końcu `*.zip`).
 2. **Własny manifest JSON**
    ```json
-   { "version": "1.6.0",
+   { "version": "1.9.3",
      "notes": "- szybszy start\n- nowe skróty",
      "download_url": "https://example.com/medal-desktop-setup.exe",
-     "size": 5242880 }
+     "size": 5242880,
+     "sha256": "<64 znaki szesnastkowe — weryfikowane przed uruchomieniem instalatora>" }
    ```
    albo `{ "releases": [ … ] }` — wybierane jest najnowsze wydanie.
 

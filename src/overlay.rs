@@ -169,6 +169,8 @@ pub fn notify_stopped() {
 pub fn set_live(status: LiveStatus) {
     #[cfg(windows)]
     imp::set_live(status);
+    #[cfg(not(windows))]
+    drop(status);
 }
 
 /// Wyłącza żywy stan bufora — overlay wchodzi w tryb powiadomień.
@@ -191,7 +193,7 @@ use crate::ui::overlay as imp;
 
 #[cfg(not(windows))]
 mod imp {
-    use super::{Corner, Kind};
+    use super::{Corner, Kind, LiveStatus};
 
     pub fn configure(_corner: Corner, _seconds: f32) {}
 

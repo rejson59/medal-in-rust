@@ -152,7 +152,7 @@ impl OverlayState {
             .ok()
             .and_then(|slot| *slot)
             .unwrap_or((Corner::BottomLeft, 4.0));
-        let live = LIVE.lock().ok().and_then(|slot| *slot);
+        let live = LIVE.lock().ok().and_then(|slot| slot.clone());
         OverlayState {
             notice: None,
             live,
@@ -311,7 +311,7 @@ unsafe fn handle_wake(hwnd: Hwnd) {
     }
     // Żywy stan bufora ma wysoki priorytet: pokazujemy kartkę z licznikami,
     // nawet gdy w kolejce powiadomień nie ma nic (bufor działa w tle).
-    let live = LIVE.lock().ok().and_then(|slot| *slot);
+    let live = LIVE.lock().ok().and_then(|slot| slot.clone());
     let notice = QUEUE.lock().ok().and_then(|mut queue| queue.pop_front());
 
     let (notice, live) = match (notice, live) {
@@ -384,8 +384,8 @@ unsafe fn live_tick(hwnd: Hwnd) {
         return;
     }
     if let Ok(slot) = LIVE.lock() {
-        if let Some(status) = *slot {
-            state.live = Some(status);
+        if let Some(status) = slot.as_ref() {
+            state.live = Some(status.clone());
         }
     }
     win32::InvalidateRect(hwnd, std::ptr::null(), 0);
@@ -617,8 +617,10 @@ unsafe fn paint_now(hwnd: Hwnd) {
     let Some(state) = state_of(hwnd) else { return };
 
     // Żywy stan bufora ma priorytet — pokazujemy liczniki.
-    if let Some(live) = state.live.as_ref() {
-        paint_live(state, hwnd, live);
+    // Klonujemy przed wywołaniem `paint_live`, żeby nie pożyczać `state`
+    // jednocześnie jako `&` i `&mut`.
+    if let Some(live) = state.live.clone() {
+        paint_live(state, hwnd, &live);
         return;
     }
     let Some(notice) = state.notice.as_ref() else { return };

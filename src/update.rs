@@ -14,6 +14,7 @@
 #![allow(dead_code)]
 
 use std::cmp::Ordering;
+use std::path::Path;
 
 use self::json::Json;
 
@@ -634,6 +635,8 @@ pub enum UpdateError {
     Parse(String),
     /// Problemy z plikiem (zapis, brak miejsca).
     Io(String),
+    /// Pobrany plik nie zgadza się z sumą kontrolną z manifestu.
+    ChecksumMismatch { expected: String, actual: String },
     /// Ta platforma nie pobiera aktualizacji.
     Unsupported,
 }
@@ -658,6 +661,9 @@ impl UpdateError {
                 format!("Nie można odczytać informacji o aktualizacji: {details}")
             }
             UpdateError::Io(details) => format!("Nie udało się zapisać aktualizacji: {details}"),
+            UpdateError::ChecksumMismatch { .. } => {
+                "Pobrany plik nie przeszedł weryfikacji SHA-256 — instalator został odrzucony.".to_string()
+            }
             UpdateError::Unsupported => {
                 "Aktualizacje są dostępne w wersji dla Windows.".to_string()
             }
@@ -672,12 +678,57 @@ impl UpdateError {
             UpdateError::Status(_) => "błąd serwera",
             UpdateError::Parse(_) => "zła odpowiedź",
             UpdateError::Io(_) => "błąd zapisu",
+            UpdateError::ChecksumMismatch { .. } => "zła suma SHA-256",
             UpdateError::Unsupported => "tylko Windows",
         }
     }
 }
 
 pub type UpdateResult<T> = Result<T, UpdateError>;
+
+/// Weryfikuje sumę kontrolną pobranego pliku przed podmianą pliku docelowego.
+/// Gdy manifest nie podaje `sha256`, funkcja jest bezoperacyjna.
+pub fn verify_download(path: &Path, expected: Option<&str>) -> UpdateResult<()> {
+    let Some(expected) = expected else {
+        return Ok(());
+    };
+    let bytes = std::fs::read(path)
+        .map_err(|e| UpdateError::Io(format!("{}: {e}", path.display())))?;
+    let actual = crate::sha256::hex(&bytes);
+    if crate::sha256::verify_hex(&bytes, expected) {
+        Ok(())
+    } else {
+        Err(UpdateError::ChecksumMismatch {
+            expected: expected.trim().to_ascii_lowercase(),
+            actual,
+        })
+    }
+}
+
+#[cfg(test)]
+mod checksum_tests {
+    use super::*;
+
+    #[test]
+    fn verifies_download_against_expected_sha256() {
+        let path = std::env::temp_dir().join(format!("medal-sha-test-{}.bin", std::process::id()));
+        std::fs::write(&path, b"abc").unwrap();
+        assert!(verify_download(
+            &path,
+            Some("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+        )
+        .is_ok());
+        assert_eq!(
+            verify_download(&path, Some(&"0".repeat(64))),
+            Err(UpdateError::ChecksumMismatch {
+                expected: "0".repeat(64),
+                actual: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+                    .to_string(),
+            })
+        );
+        let _ = std::fs::remove_file(&path);
+    }
+}
 
 /// Co pokazać po sprawdzeniu aktualizacji.
 #[derive(Clone, Debug, PartialEq)]
@@ -711,9 +762,10 @@ mod http {
     const QUERY_STATUS_CODE: u32 = 19;
     const QUERY_RAW_HEADERS: u32 = 22;
     /// `WINHTTP_OPTION_REDIRECT_POLICY` — GitHub przekierowuje pliki wydań
-    /// na CDN, a WinHTTP domyślnie nie idzie za przekierowaniem.
+    /// na CDN. `DISALLOW_HTTPS_TO_HTTP` pozwala na te przekierowania, ale
+    /// blokuje obniżenie protokołu HTTPS → HTTP.
     const OPTION_REDIRECT_POLICY: u32 = 88;
-    const REDIRECT_POLICY_ALWAYS: u32 = 2;
+    const REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP: u32 = 1;
 
     #[link(name = "winhttp")]
     extern "system" {
@@ -767,7 +819,7 @@ mod http {
 
     /// Pozwala WinHTTP iść za przekierowaniami (GitHub → CDN).
     fn allow_redirects(request: Hinternet) {
-        let mut policy = REDIRECT_POLICY_ALWAYS;
+        let mut policy = REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP;
         unsafe {
             WinHttpSetOption(
                 request,
@@ -1015,9 +1067,12 @@ mod http {
     }
 
     /// Pobiera plik instalatora, wołając `progress` po każdym kawałku.
+    /// Jeśli manifest podał `expected_sha256`, plik jest weryfikowany przed
+    /// podmianą celu — niezweryfikowany instalator nigdy nie trafia na disk.
     pub fn download(
         url: &str,
         target: &Path,
+        expected_sha256: Option<&str>,
         progress: &mut dyn FnMut(u64, Option<u64>),
     ) -> UpdateResult<u64> {
         let parsed = parse_url(url)?;
@@ -1111,6 +1166,10 @@ mod http {
                 let _ = std::fs::remove_file(&temp);
                 return Err(UpdateError::Network("pobrano 0 bajtów".to_string()));
             }
+            if let Err(error) = super::verify_download(&temp, expected_sha256) {
+                let _ = std::fs::remove_file(&temp);
+                return Err(error);
+            }
             std::fs::rename(&temp, target)
                 .map_err(|error| UpdateError::Io(format!("{}: {error}", target.display())))?;
             Ok(written)
@@ -1152,6 +1211,7 @@ mod other {
     pub fn download(
         _url: &str,
         _target: &Path,
+        _expected_sha256: Option<&str>,
         _progress: &mut dyn FnMut(u64, Option<u64>),
     ) -> UpdateResult<u64> {
         Err(UpdateError::Unsupported)

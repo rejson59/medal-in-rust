@@ -30,6 +30,7 @@ pub struct StatusInfo {
     pub fps: f64,
     pub speed: f64,
     pub bitrate_kbps: u64,
+    pub encoded_ms: u64,
     pub fragments: u64,
     pub encoder: String,
 }
@@ -802,7 +803,7 @@ pub fn download_update(bus: &Arc<Bus>, release: Release) {
                 progress_bus.post(Event::Progress { done, total });
             }
         };
-        match update::download(&url, &target, &mut progress) {
+        match update::download(&url, &target, release.sha256.as_deref(), &mut progress) {
             Ok(written) => {
                 bus.post(Event::Progress {
                     done: written,

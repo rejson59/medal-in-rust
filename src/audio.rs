@@ -164,7 +164,7 @@ pub fn parse_wasapi_audio(text: &str) -> Vec<AudioDevice> {
 
 /// `[0] "Microphone (Realtek Audio)"` -> `"Microphone (Realtek Audio)"`.
 fn bracketed_wasapi(line: &str) -> Option<String> {
-    let open = line.find('[')?;
+    let _open = line.find('[')?;
     let close = line.find(']')?;
     let rest = &line[close + 1..];
     let Some(q) = rest.find('"') else {
