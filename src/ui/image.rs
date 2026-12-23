@@ -123,6 +123,49 @@ pub fn draw_cover(hdc: Hdc, image: Image, rect: Rect) {
     }
 }
 
+/// Rysuje pasek `frames` klatek z jednego zdjęcia `tile=frames x 1`,
+/// rozciągając każdą klatkę na odpowiedni fragment osi czasu.
+pub fn draw_strip(hdc: Hdc, image: Image, rect: Rect, frames: i32) {
+    if image.width <= 0 || image.height <= 0 || rect.width() <= 0 || rect.height() <= 0 || frames <= 0 {
+        return;
+    }
+    let source_w = image.width / frames;
+    if source_w <= 0 {
+        return;
+    }
+    unsafe {
+        let memory = win32::CreateCompatibleDC(hdc);
+        if memory.is_null() {
+            return;
+        }
+        let old = win32::SelectObject(memory, image.bitmap as Hgdiobj);
+        win32::SetStretchBltMode(hdc, 4);
+        for index in 0..frames {
+            let left = rect.left + (rect.width() * index) / frames;
+            let right = if index + 1 == frames {
+                rect.right
+            } else {
+                rect.left + (rect.width() * (index + 1)) / frames
+            };
+            win32::StretchBlt(
+                hdc,
+                left,
+                rect.top,
+                (right - left).max(1),
+                rect.height(),
+                memory,
+                index * source_w,
+                0,
+                source_w,
+                image.height,
+                0x00CC_0020,
+            );
+        }
+        win32::SelectObject(memory, old);
+        win32::DeleteDC(memory);
+    }
+}
+
 /// Tworzy z pełnowymiarowego bitmapu gotową miniaturę (kadr „cover” 16:9).
 fn downscale(hdc: Hdc, source: Hbitmap, width: i32, height: i32) -> Option<Image> {
     if width <= 0 || height <= 0 {

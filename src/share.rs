@@ -25,6 +25,28 @@ pub fn thumbnail_path(clip: &Path) -> PathBuf {
     clip.with_extension("jpg")
 }
 
+/// Pasek 8 klatek podglądu na osi przycinania (cache w katalogu danych).
+/// Nazwa zależy od nazwy klipu i czasu modyfikacji, więc przerobiony plik
+/// nie używa starego paska.
+pub fn storyboard_path(clip: &Path) -> PathBuf {
+    let stamp = std::fs::metadata(clip)
+        .and_then(|meta| meta.modified())
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH))
+        .map(|delta| delta.as_secs())
+        .unwrap_or(0);
+    let stem = clip
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().to_string())
+        .unwrap_or_else(|| String::from("clip"));
+    let stem: String = stem
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+        .collect();
+    crate::paths::data_dir()
+        .join("storyboards")
+        .join(format!("{}_{}.jpg", stem, stamp))
+}
+
 fn json_escape(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 8);
     for ch in text.chars() {
@@ -80,6 +102,35 @@ fn make_thumbnail(ff: &Ffmpeg, clip: &Path, at: f64) -> Option<PathBuf> {
     if status.success() && out.is_file() {
         Some(out)
     } else {
+        None
+    }
+}
+
+/// Jedno zdjęcie z 8 klatek ułożonych w pasek (filmstrip) dla osi przycinania.
+/// Jeden przebieg FFmpeg, małe JPEG-y (160 px na klatkę), bez dotykania pliku klipu.
+pub fn make_storyboard(ff: &Ffmpeg, clip: &Path, seconds: f64) -> Option<PathBuf> {
+    if seconds <= 0.0 || seconds > 120.0 {
+        return None;
+    }
+    let out = storyboard_path(clip);
+    if out.is_file() {
+        return Some(out);
+    }
+    if let Some(parent) = out.parent() {
+        std::fs::create_dir_all(parent).ok()?;
+    }
+    let fps = 8.0 / seconds.max(1.0);
+    let vf = format!("fps={:.6},scale=160:-2,tile=8x1", fps);
+    let mut command = Command::new(&ff.path);
+    command.args(["-hide_banner", "-v", "error", "-y", "-nostdin"]);
+    command.arg("-i").arg(clip);
+    command.args(["-vf", &vf, "-frames:v", "1", "-q:v", "5"]);
+    command.arg(&out);
+    let status = command.output().ok()?.status;
+    if status.success() && out.is_file() {
+        Some(out)
+    } else {
+        let _ = std::fs::remove_file(&out);
         None
     }
 }
@@ -898,6 +949,17 @@ mod tests {
         assert_eq!(parse_index("last", 3), Some(0));
         assert_eq!(parse_index("2", 3), Some(1));
         assert_eq!(parse_index("9", 3), None);
+    }
+
+    #[test]
+    fn storyboard_path_is_stable_and_scoped_to_clip() {
+        let a = Path::new("clips/2026-12-23_12-00-00_test.mp4");
+        let b = Path::new("clips/2026-12-23_13-00-00_other.mp4");
+        let path = storyboard_path(a);
+        assert_eq!(path, storyboard_path(a));
+        assert_ne!(path, storyboard_path(b));
+        assert_eq!(path.extension().and_then(|e| e.to_str()), Some("jpg"));
+        assert!(path.parent().unwrap().ends_with("storyboards"));
     }
 
     #[test]

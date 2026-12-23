@@ -1158,6 +1158,8 @@ impl App {
                     self.selected_clip = Some(index);
                     self.page = Page::Clip;
                     self.scroll = 0.0;
+                    let clip = &self.snapshot.clips[index];
+                    task::storyboard_clip(&self.bus, clip.path.clone(), clip.seconds);
                     self.invalidate();
                 }
             }
@@ -1978,6 +1980,7 @@ impl App {
                 self.log_error = error;
             }
             Event::Toast(text, kind) => self.set_toast(text, kind),
+            Event::Storyboard(_) => self.invalidate(),
         }
     }
 
@@ -2186,6 +2189,8 @@ impl App {
         self.scroll = 0.0;
         self.trim_from = 0.0;
         self.trim_to = clips[target as usize].seconds;
+        let clip = &clips[target as usize];
+        task::storyboard_clip(&self.bus, clip.path.clone(), clip.seconds);
         self.invalidate();
     }
 

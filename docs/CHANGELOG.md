@@ -29,6 +29,8 @@ Windows i paczkę z plikami `.sha256` w
 - **Gotowe ustawienia auto-klipu dla gier** (CS2/CS:GO, Dota 2, inne gry z
   angielskim logiem) — bez ręcznego wpisywania reguł, z polem na ścieżkę logu
   i sprawdzeniem, czy program plik widzi.
+- **Pasek klatek podglądu przy przycinaniu**: 8 zdjęć z klipu na osi czasu,
+  więc łatwiej złapać dokładny moment (generowane w tle i cache'owane).
 
 ## [1.9.3] — 2026-12-19
 

@@ -121,6 +121,8 @@ pub enum Event {
     RefreshRequest,
     /// Trwały problem do pokazania w oknie (`None` = problem rozwiązany).
     Problem(Option<String>),
+    /// Pasek klatek podglądu dla karty klipu jest gotowy.
+    Storyboard(PathBuf),
 }
 
 pub struct Bus {
@@ -926,6 +928,25 @@ pub fn trim_clip(
                 })));
             }
             Err(error) => bus.post(Event::Toast(error, ToastKind::Error)),
+        }
+    });
+}
+
+/// Generuje w tle pasek 8 klatek do osi przycinania (`storyboards/*.jpg`).
+pub fn storyboard_clip(bus: &Arc<Bus>, path: PathBuf, seconds: f64) {
+    if crate::share::storyboard_path(&path).is_file() {
+        return;
+    }
+    let bus = Arc::clone(bus);
+    spawn(move || {
+        let (_, loaded) = load_config();
+        let cfg = loaded.unwrap_or_default();
+        let ffmpeg = match crate::ffmpeg::Ffmpeg::detect(&cfg) {
+            Ok(ffmpeg) => ffmpeg,
+            Err(_) => return,
+        };
+        if let Some(out) = crate::share::make_storyboard(&ffmpeg, &path, seconds) {
+            bus.post(Event::Storyboard(out));
         }
     });
 }

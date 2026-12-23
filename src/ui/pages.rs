@@ -2074,14 +2074,26 @@ impl App {
         // Oś czasu trzymamy w `trim_range` — z niej `update_trim_from_cursor`
         // liczy czas przy przeciąganiu uchwytów myszą.
         self.trim_range = range;
-        p.round_fill(range, self.px(4), palette.surface_alt);
+        // Pasek 8 klatek z klipu (.powstaje w tle po otwarciu karty).
+        let strip = self.thumbnails.get(&share::storyboard_path(&clip.path));
+        match strip {
+            Some(image) => super::image::draw_strip(p.hdc, image, range, 8),
+            None => p.round_fill(range, self.px(4), palette.surface_alt),
+        }
         let duration = clip.seconds.max(0.1);
         let from_ratio = (self.trim_from / duration).clamp(0.0, 1.0) as f32;
         let to_ratio = (self.trim_to / duration).clamp(0.0, 1.0) as f32;
         let width_px = range.width() as f32;
         let start_x = range.left + (width_px * from_ratio) as i32;
         let end_x = range.left + (width_px * to_ratio.max(from_ratio + 0.02)) as i32;
-        p.round_fill(Rect::new(start_x, range.top, end_x, range.bottom), self.px(4), palette.accent);
+        if strip.is_some() {
+            // Na zdjęciach podglądu zaznaczamy wycinek ramką, żeby nie zasłaniać klatek.
+            let line = self.px(2).max(1);
+            p.line_ex(start_x, range.top, end_x, range.top, palette.accent, line);
+            p.line_ex(start_x, range.bottom - line, end_x, range.bottom - line, palette.accent, line);
+        } else {
+            p.round_fill(Rect::new(start_x, range.top, end_x, range.bottom), self.px(4), palette.accent);
+        }
         // Uchwyty: pionowe słupki, które można złapać myszą i przeciągnąć.
         let knob_w = self.px(6);
         for (x, handle) in [
