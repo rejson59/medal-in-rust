@@ -2051,7 +2051,6 @@ impl App {
             ),
             palette.text,
         );
-        let engine = &self.snapshot.engine;
         let presets: [(&str, &str, &str); 5] = [
             ("medal", "Medal", "Stały bitrate · zalecany"),
             ("medium", "Medium", "Słaba jakość · małe pliki"),
@@ -2063,7 +2062,7 @@ impl App {
         let mut x = preset_card.left + self.px(18);
         for (value, title, desc) in presets {
             let rect = Rect::new(x, preset_card.top + self.px(42), x + col_w, preset_card.top + self.px(98));
-            let chosen = engine.quality_preset == value;
+            let chosen = self.snapshot.engine.quality_preset == value;
             self.button(
                 p,
                 rect,
@@ -2113,7 +2112,7 @@ impl App {
         for (value, label) in fps_modes {
             let width = self.px(140);
             let rect = Rect::new(x, toggle_card.top + self.px(64), x + width, toggle_card.top + self.px(96));
-            let chosen = engine.fps_mode == value;
+            let chosen = self.snapshot.engine.fps_mode == value;
             self.button(
                 p,
                 rect,
@@ -2137,7 +2136,7 @@ impl App {
         for (value, label) in color_modes {
             let width = self.px(140);
             let rect = Rect::new(x, toggle_card.top + self.px(126), x + width, toggle_card.top + self.px(158));
-            let chosen = engine.color_range == value;
+            let chosen = self.snapshot.engine.color_range == value;
             self.button(
                 p,
                 rect,
@@ -2161,7 +2160,7 @@ impl App {
         for (value, label) in audio_codecs {
             let width = self.px(140);
             let rect = Rect::new(x, toggle_card.top + self.px(188), x + width, toggle_card.top + self.px(220));
-            let chosen = engine.audio_codec == value;
+            let chosen = self.snapshot.engine.audio_codec == value;
             self.button(
                 p,
                 rect,
