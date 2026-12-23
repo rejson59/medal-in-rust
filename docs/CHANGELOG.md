@@ -15,14 +15,23 @@ odpowiadają klientowi Medal na Windows:
   i numer wersji (tak jak w oryginale).
 - **Start**: pasek nagrywania z nazwą gry z okna w fokusie albo napisem
   **„Czekam na grę”**, plus przycisk zapisu klipu z aktualnym klawiszem.
-- **Albumy**: kolekcje liczone z metadanych — *Ostatnie 7 dni*, *Duże klipy*
-  (ponad 100 MB), *Długie klipy* (ponad minuta). Kliknięcie albumu zawęża
-  bibliotekę, aktywny album widać jako chip „Album: …” (klik = powrót do
-  wszystkich klipów). Pliki nie są kopiowane.
+- **Albumy**: sześć kolekcji liczonych z metadanych — *Ostatnie 7 dni*,
+  *Ulubione* (gwiazdka na karcie klipu), *Udostępnione* (mają link),
+  *Duże klipy* (ponad 100 MB), *Długie klipy* (ponad minuta) oraz
+  *Ostatnio usunięte* z przywracaniem. Kliknięcie albumu zawęża bibliotekę,
+  aktywny album widać jako chip „Album: …”. Pliki nie są kopiowane.
+- **Pasek biblioteki jak w Medal**: szukanie po lewej, a po prawej trzy
+  rozwijane filtry — **Gra** (lista gier z biblioteki), **Widoczność**
+  (*Wszystkie / Na urządzeniu / Udostępnione*) i **Sortuj**
+  (*Najnowsze / Najstarsze / Największe / Najdłuższe / Nazwa A–Z*).
+  Aktywne filtry widać jako chipy, jest też „Wyczyść filtry”.
 - **Ustawienia** mają sekcje jak w Medal: **Nagrywanie**, **Aplikacja**,
   **Aktualizacje**, **Dziennik** — zamiast trzech osobnych stron w pasku.
-- Biblioteka pokazuje liczbę klipów w wybranym albumie i dalej filtruje na żywo
-  po tytule, grze i nazwie pliku.
+- Biblioteka pokazuje „x z y klipów” i dalej filtruje na żywo po tytule, grze
+  i nazwie pliku.
+- **Podgląd klipu**: strzałki ‹ › przechodzą do poprzedniego/następnego klipu,
+  przycisk **Ulubione** dodaje gwiazdkę, a **Usuń** przenosi klip do
+  *Ostatnio usunięte* (z możliwością przywrócenia), zamiast kasować na stałe.
 
 ## [1.8.2] — 2026-12-19
 

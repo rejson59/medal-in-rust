@@ -6,7 +6,9 @@
 
 #![allow(dead_code)]
 
-use super::app::{human_bytes, human_ms, Action, Album, App, Icon, Page, UpdateUi};
+use super::app::{
+    human_bytes, human_ms, Action, Album, App, Icon, MenuKind, Page, Sort, UpdateUi, Visibility,
+};
 use crate::share;
 use super::draw::Painter;
 use super::theme::{self, Mode};
@@ -264,6 +266,163 @@ impl App {
             Page::Settings => self.draw_settings(p, body),
             Page::Updates => self.draw_updates(p, body),
             Page::Logs => self.draw_logs(p, body),
+        }
+        self.draw_menu(p, content);
+    }
+
+    /// Rozwinięte menu filtra biblioteki — rysowane nad treścią, zamykane klikiem obok.
+    fn draw_menu(&mut self, p: &mut Painter, content: Rect) {
+        let Some(kind) = self.popup else {
+            return;
+        };
+        let palette = self.palette;
+        let anchor = self.menu_anchors[match kind {
+            MenuKind::Games => 0,
+            MenuKind::Visibility => 1,
+            MenuKind::Sort => 2,
+        }];
+        if anchor.width() <= 0 {
+            return;
+        }
+        let row_h = self.px(30);
+        let mut items: Vec<(String, Action, bool)> = Vec::new();
+        match kind {
+            MenuKind::Games => {
+                items.push((
+                    "Wszystkie gry".to_string(),
+                    Action::SetGameFilter(None),
+                    self.game_filter.is_none(),
+                ));
+                let mut games: Vec<String> = self
+                    .snapshot
+                    .clips
+                    .iter()
+                    .map(|clip| clip.game.clone())
+                    .filter(|game| !game.is_empty())
+                    .collect();
+                games.sort_by_key(|game| game.to_lowercase());
+                games.dedup();
+                for game in games {
+                    let active = self
+                        .game_filter
+                        .as_ref()
+                        .map(|current| current.eq_ignore_ascii_case(&game))
+                        .unwrap_or(false);
+                    items.push((game.clone(), Action::SetGameFilter(Some(game)), active));
+                }
+            }
+            MenuKind::Visibility => {
+                for option in [Visibility::All, Visibility::OnDevice, Visibility::Shared] {
+                    items.push((
+                        option.title().to_string(),
+                        Action::SetVisibility(option),
+                        self.visibility == option,
+                    ));
+                }
+            }
+            MenuKind::Sort => {
+                for option in [
+                    Sort::Newest,
+                    Sort::Oldest,
+                    Sort::Largest,
+                    Sort::Longest,
+                    Sort::Title,
+                ] {
+                    items.push((
+                        option.title().to_string(),
+                        Action::SetSort(option),
+                        self.sort == option,
+                    ));
+                }
+            }
+        }
+        items.push(("Zamknij".to_string(), Action::CloseMenu, false));
+
+        let width = self.px(232);
+        let height = row_h * items.len() as i32 + self.px(12);
+        let top = (anchor.bottom + self.px(6)).min(content.bottom - height - self.px(8));
+        let panel = Rect::new(
+            (anchor.right - width).max(content.left),
+            top,
+            ((anchor.right - width).max(content.left) + width).min(content.right),
+            top + height,
+        );
+        // Klik poza menu zamyka je (rejestrowany przed pozycjami, więc pozycje wygrywają).
+        self.hit(self.client, Action::CloseMenu, true);
+        p.card(
+            panel,
+            self.px(10),
+            palette.surface,
+            palette.border_strong,
+        );
+        let mut y = panel.top + self.px(6);
+        for (label, action, active) in items {
+            let row = Rect::new(
+                panel.left + self.px(6),
+                y,
+                panel.right - self.px(6),
+                y + row_h,
+            );
+            let hover = self.hit(row, action, true);
+            if hover > 0.01 {
+                p.round_fill(row, self.px(6), palette.hover);
+            }
+            if active {
+                p.dot(
+                    Point {
+                        x: row.left + self.px(9),
+                        y: row.top + row_h / 2,
+                    },
+                    self.px(3),
+                    palette.accent,
+                );
+            }
+            p.label(
+                self.fonts.body,
+                &label,
+                Rect::new(row.left + self.px(20), row.top, row.right, row.bottom),
+                if active { palette.text } else { palette.text_soft },
+            );
+            y += row_h;
+        }
+    }
+
+    /// Tekst „x z y klipów” przy pasku biblioteki.
+    fn library_count_text(&self) -> String {
+        let total = match self.album {
+            Some(Album::Trash) => self.snapshot.trash.len(),
+            _ => self.snapshot.clips.len(),
+        };
+        let filtered = match self.album {
+            Some(Album::Trash) => self
+                .snapshot
+                .trash
+                .iter()
+                .filter(|clip| album_matches(Album::Trash, clip))
+                .count(),
+            _ => self
+                .snapshot
+                .clips
+                .iter()
+                .filter(|clip| match self.album {
+                    Some(album) => album_matches(album, clip),
+                    None => true,
+                })
+                .filter(|clip| match &self.game_filter {
+                    Some(game) => clip.game.eq_ignore_ascii_case(game),
+                    None => true,
+                })
+                .filter(|clip| match self.visibility {
+                    Visibility::All => true,
+                    Visibility::OnDevice => !clip.shared,
+                    Visibility::Shared => clip.shared,
+                })
+                .count(),
+        };
+        if filtered == total {
+            format!("{total} klipów")
+        } else {
+            format!("{filtered} z {total} klipów")
         }
     }
 
@@ -945,20 +1104,37 @@ impl App {
     /// Strona „Albumy”: kolekcje liczone z metadanych klipów.
     fn draw_albums(&mut self, p: &mut Painter, area: Rect) {
         let palette = self.palette;
-        let albums = [Album::Recent, Album::Large, Album::Long];
+        let albums = [
+            Album::Recent,
+            Album::Favorites,
+            Album::Shared,
+            Album::Large,
+            Album::Long,
+            Album::Trash,
+        ];
         let gap = self.px(16);
-        let cards = albums.len() as i32;
+        let cards = 3;
         let card_w = ((area.right - area.left) - gap * (cards - 1)) / cards;
         let card_h = self.px(112);
         let mut x = area.left;
+        let mut y = area.top;
+        let mut column = 0;
+        let albums_len = albums.len();
         for album in albums {
-            let count = self
-                .snapshot
-                .clips
-                .iter()
-                .filter(|clip| album_matches(album, clip))
-                .count();
-            let rect = Rect::new(x, area.top, x + card_w, area.top + card_h);
+            let pool = if album == Album::Trash {
+                &self.snapshot.trash
+            } else {
+                &self.snapshot.clips
+            };
+            let count = pool.iter().filter(|clip| album_matches(album, clip)).count();
+            let rect = Rect::new(x, y, x + card_w, y + card_h);
+            x += card_w + gap;
+            column += 1;
+            if column == cards {
+                column = 0;
+                y += card_h + gap;
+                x = area.left;
+            }
             self.card(p, rect);
             p.label(
                 self.fonts.body_strong,
@@ -983,15 +1159,10 @@ impl App {
                 Action::OpenAlbum(album),
                 matches!(self.album, Some(active) if active == album),
             );
-            x += card_w + gap;
         }
-
-        let info = Rect::new(
-            area.left,
-            area.top + card_h + self.px(18),
-            area.right,
-            area.top + card_h + self.px(18) + self.px(76),
-        );
+        let rows = (albums_len + cards as usize - 1) / cards as usize;
+        let info_top = area.top + rows as i32 * (card_h + gap) + self.px(2);
+        let info = Rect::new(area.left, info_top, area.right, info_top + self.px(76));
         self.card(p, info);
         p.label(
             self.fonts.body,
@@ -1010,45 +1181,49 @@ impl App {
     fn draw_clips(&mut self, p: &mut Painter, area: Rect) {
         let palette = self.palette;
         let toolbar_h = self.px(34);
-        let mut x = area.left;
-        for (label, action, icon) in [
-            ("Odśwież", Action::Refresh, Icon::Refresh),
-            ("Folder klipów", Action::OpenClipsFolder, Icon::Folder),
-        ] {
-            let width = p.text_width(self.fonts.body, label) + self.px(56);
-            let rect = Rect::new(x, area.top, x + width, area.top + toolbar_h);
+        let chips_h = self.px(30);
+
+        // Rząd 1: szukanie po lewej, filtry po prawej (jak pasek biblioteki w Medal).
+        let filter_h = self.px(34);
+        let games_label = match &self.game_filter {
+            Some(game) => format!("Gra: {game}"),
+            None => "Wszystkie gry".to_string(),
+        };
+        let visibility_label = format!("Widoczność: {}", self.visibility.title());
+        let sort_label = format!("Sortuj: {}", self.sort.title());
+        let mut right = area.right;
+        let mut anchors = [Rect::new(0, 0, 0, 0); 3];
+        for (slot, (label, kind)) in [
+            (sort_label.as_str(), MenuKind::Sort),
+            (visibility_label.as_str(), MenuKind::Visibility),
+            (games_label.as_str(), MenuKind::Games),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let width = p.text_width(self.fonts.body, label) + self.px(38);
+            let rect = Rect::new(right - width, area.top, right, area.top + filter_h);
             self.button(
                 p,
                 rect,
                 label,
-                action,
-                super::widgets::ButtonKind::Ghost,
+                Action::ToggleMenu(*kind),
+                if self.popup == Some(*kind) {
+                    super::widgets::ButtonKind::Primary
+                } else {
+                    super::widgets::ButtonKind::Ghost
+                },
                 true,
-                Some(icon),
+                Some(Icon::Chevron),
             );
-            x += width + self.px(10);
+            anchors[2 - slot] = rect;
+            right -= width + self.px(8);
         }
-        if let Some(album) = self.album {
-            let label = format!("Album: {}", album.title());
-            let width = p.text_width(self.fonts.body, &label) + self.px(24);
-            let rect = Rect::new(x, area.top, x + width, area.top + toolbar_h);
-            self.button(
-                p,
-                rect,
-                &label,
-                Action::ClearAlbum,
-                super::widgets::ButtonKind::Ghost,
-                true,
-                None,
-            );
-            x += width + self.px(8);
-        }
-        // Szukanie: filtr po tytule, grze i nazwie pliku (na żywo).
-        let count_w = self.px(110);
-        let clear_w = if self.search.is_empty() { 0 } else { p.text_width(self.fonts.body, "Wyczyść") + self.px(28) };
-        let search_right = area.right - count_w - clear_w - self.px(8);
-        let search_w = self.px(240).min((search_right - x).max(self.px(120)));
-        let search_rect = Rect::new(search_right - search_w, area.top, search_right, area.top + toolbar_h);
+        self.menu_anchors = anchors;
+
+        // Szukanie zajmuje resztę miejsca po lewej (min. 160 px).
+        let search_w = (right - area.left).max(self.px(120));
+        let search_rect = Rect::new(area.left, area.top, area.left + search_w, area.top + toolbar_h);
         let search_value = self.search.clone();
         self.text_field(
             p,
@@ -1058,48 +1233,100 @@ impl App {
             "Szukaj klipów, gier…",
             Action::Edit(super::app::Field::Search),
         );
-        if clear_w > 0 {
-            let clear_rect = Rect::new(
-                area.right - count_w - clear_w,
-                area.top,
-                area.right - count_w - self.px(4),
-                area.top + toolbar_h,
-            );
+
+        // Rząd 2: akcje narzędziowe i aktywne filtry jako chipy.
+        let chips_top = area.top + toolbar_h + self.px(10);
+        let mut x = area.left;
+        for (label, action, icon) in [
+            ("Odśwież", Action::Refresh, Icon::Refresh),
+            ("Folder klipów", Action::OpenClipsFolder, Icon::Folder),
+        ] {
+            let width = p.text_width(self.fonts.small, label) + self.px(46);
+            let rect = Rect::new(x, chips_top, x + width, chips_top + chips_h);
             self.button(
                 p,
-                clear_rect,
-                "Wyczyść",
-                Action::ClearSearch,
+                rect,
+                label,
+                action,
+                super::widgets::ButtonKind::Ghost,
+                true,
+                Some(icon),
+            );
+            x += width + self.px(8);
+        }
+        let mut chips: Vec<(String, Action)> = Vec::new();
+        if let Some(album) = self.album {
+            chips.push((format!("Album: {}", album.title()), Action::ClearAlbum));
+        }
+        if let Some(game) = self.game_filter.clone() {
+            chips.push((format!("Gra: {game}"), Action::SetGameFilter(None)));
+        }
+        if self.visibility != Visibility::All {
+            chips.push((
+                format!("Widoczność: {}", self.visibility.title()),
+                Action::SetVisibility(Visibility::All),
+            ));
+        }
+        if !chips.is_empty() || !self.search.is_empty() {
+            chips.push(("Wyczyść filtry".to_string(), Action::ClearFilters));
+        }
+        for (label, action) in chips {
+            let width = p.text_width(self.fonts.small, &label) + self.px(28);
+            if x + width > area.right {
+                break;
+            }
+            let rect = Rect::new(x, chips_top, x + width, chips_top + chips_h);
+            self.button(
+                p,
+                rect,
+                &label,
+                action,
                 super::widgets::ButtonKind::Ghost,
                 true,
                 None,
             );
+            x += width + self.px(8);
         }
         p.label_right(
             self.fonts.small,
-            &format!("{} klipów", self.snapshot.clips.len()),
-            Rect::new(area.right - count_w, area.top, area.right, area.top + toolbar_h),
+            &self.library_count_text(),
+            Rect::new(area.right - self.px(180), chips_top, area.right, chips_top + chips_h),
             palette.text_muted,
         );
         let filter = self.search.trim().to_lowercase();
 
-        let list_top = area.top + toolbar_h + self.px(14);
-        if self.snapshot.clips.is_empty() {
+        let list_top = chips_top + chips_h + self.px(14);
+        let (source, trash_mode) = match self.album {
+            Some(Album::Trash) => (self.snapshot.trash.clone(), true),
+            _ => (self.snapshot.clips.clone(), false),
+        };
+        if source.is_empty() {
             let empty = Rect::new(area.left, list_top, area.right, list_top + self.px(160));
             self.card(p, empty);
+            let (title, hint) = if trash_mode {
+                (
+                    "Kosz jest pusty",
+                    "Usunięte klipy trafiają tutaj i można je przywrócić.".to_string(),
+                )
+            } else {
+                (
+                    "Tu pojawią się Twoje klipy",
+                    format!(
+                        "Uruchom bufor i naciśnij {}, a potem wróć tutaj. Katalog: {}",
+                        self.snapshot.hotkey,
+                        self.snapshot.output_dir.display()
+                    ),
+                )
+            };
             p.label_center(
                 self.fonts.subtitle,
-                "Tu pojawią się Twoje klipy",
+                title,
                 Rect::new(empty.left, empty.top + self.px(46), empty.right, empty.top + self.px(74)),
                 palette.text_soft,
             );
             p.label_center(
                 self.fonts.small,
-                &format!(
-                    "Uruchom bufor i naciśnij {}, a potem wróć tutaj. Katalog: {}",
-                    self.snapshot.hotkey,
-                    self.snapshot.output_dir.display()
-                ),
+                &hint,
                 Rect::new(empty.left + self.px(16), empty.top + self.px(76), empty.right - self.px(16), empty.top + self.px(104)),
                 palette.text_muted,
             );
@@ -1115,17 +1342,27 @@ impl App {
         let thumb_h = ((card_w as f32) * 9.0 / 16.0).round() as i32;
         let card_h = thumb_h + self.px(52);
 
-        // Filtr biblioteki: album (kolekcja), potem tytuł/gra/nazwa pliku.
-        let all: Vec<share::ClipEntry> = self
-            .snapshot
-            .clips
+        // Filtr biblioteki: album (kolekcja), gra, widoczność, szukanie — potem sortowanie.
+        let game_filter = self.game_filter.clone();
+        let visibility = self.visibility;
+        let mut all: Vec<share::ClipEntry> = source
             .iter()
             .filter(|clip| match self.album {
                 Some(album) => album_matches(album, clip),
                 None => true,
             })
+            .filter(|clip| match &game_filter {
+                Some(game) => clip.game.eq_ignore_ascii_case(game),
+                None => true,
+            })
+            .filter(|clip| match visibility {
+                Visibility::All => true,
+                Visibility::OnDevice => !clip.shared,
+                Visibility::Shared => clip.shared,
+            })
             .cloned()
             .collect();
+        sort_clips(&mut all, self.sort);
         let total_all = all.len();
         let (clips, origins): (Vec<share::ClipEntry>, Vec<usize>) = if filter.is_empty() {
             // Bez filtra wystarczy jedna kopia listy (było: dwie na każdą klatkę).
@@ -1186,7 +1423,12 @@ impl App {
                     y + card_h,
                 );
                 let origin = origins[index];
-                let hover = self.hit(card, Action::OpenClipDetail(origin), true);
+                let card_action = if trash_mode {
+                    Action::RestoreClip(origin)
+                } else {
+                    Action::OpenClipDetail(origin)
+                };
+                let hover = self.hit(card, card_action, true);
                 let border = if self.selected_clip == Some(index) {
                     palette.accent
                 } else if hover > 0.5 {
@@ -1241,6 +1483,45 @@ impl App {
                     thumb_rect.top + self.px(24),
                 );
                 p.label(self.fonts.small, game, game_rect, palette.text_soft);
+
+                if trash_mode {
+                    p.label_right(
+                        self.fonts.small,
+                        "Przywróć",
+                        Rect::new(
+                            thumb_rect.left + self.px(8),
+                            thumb_rect.bottom - self.px(26),
+                            thumb_rect.right - self.px(8),
+                            thumb_rect.bottom - self.px(8),
+                        ),
+                        palette.text_soft,
+                    );
+                } else {
+                    // Gwiazdka „ulubione” (album Ulubione) w prawym górnym rogu miniatury.
+                    let star = Rect::new(
+                        thumb_rect.right - self.px(30),
+                        thumb_rect.top + self.px(6),
+                        thumb_rect.right - self.px(8),
+                        thumb_rect.top + self.px(28),
+                    );
+                    let star_hover = self.hit(star, Action::ToggleFavorite(origin), true);
+                    let fill = if clip.favorite {
+                        palette.accent
+                    } else if star_hover > 0.5 {
+                        palette.hover
+                    } else {
+                        palette.window
+                    };
+                    p.card(star, self.px(6), fill, palette.border);
+                    p.dot(
+                        Point {
+                            x: star.left + star.width() / 2,
+                            y: star.top + star.height() / 2,
+                        },
+                        self.px(3),
+                        if clip.favorite { palette.window } else { palette.text_muted },
+                    );
+                }
 
                 // Tytuł i data pod miniaturą.
                 let title = clip
@@ -1314,7 +1595,7 @@ impl App {
         };
         let clip = clips[index].clone();
 
-        // Górny pasek: powrót + akcje.
+        // Górny pasek: powrót, strzałki poprzedni/następny, akcje (jak w Medal).
         let bar_h = self.px(34);
         self.button(
             p,
@@ -1325,7 +1606,41 @@ impl App {
             true,
             None,
         );
+        let nav_w = self.px(34);
+        let mut nav_x = area.left + self.px(126);
+        for (label, action, enabled) in [
+            ("‹", Action::PrevClip, index > 0),
+            ("›", Action::NextClip, index + 1 < clips.len()),
+        ] {
+            let rect = Rect::new(nav_x, area.top, nav_x + nav_w, area.top + bar_h);
+            self.button(
+                p,
+                rect,
+                label,
+                action,
+                super::widgets::ButtonKind::Ghost,
+                enabled,
+                None,
+            );
+            nav_x += nav_w + self.px(6);
+        }
         let mut right = area.right;
+        let favorite_label = if clip.favorite {
+            "W ulubionych"
+        } else {
+            "Ulubione"
+        };
+        let favorite_w = p.text_width(self.fonts.body, favorite_label) + self.px(56);
+        self.button(
+            p,
+            Rect::new(right - favorite_w, area.top, right, area.top + bar_h),
+            favorite_label,
+            Action::ToggleFavorite(index),
+            super::widgets::ButtonKind::Ghost,
+            true,
+            Some(Icon::Check),
+        );
+        right -= favorite_w + self.px(8);
         for (label, action, kind, icon) in [
             ("Udostępnij", Action::ShareClip(index), super::widgets::ButtonKind::Primary, Some(Icon::External)),
             ("Otwórz", Action::OpenClip(index), super::widgets::ButtonKind::Ghost, Some(Icon::Play)),
@@ -2141,5 +2456,24 @@ fn album_matches(album: Album, clip: &share::ClipEntry) -> bool {
         }
         Album::Large => clip.bytes >= 100 * 1024 * 1024,
         Album::Long => clip.seconds > 60.0,
+        Album::Favorites => clip.favorite,
+        Album::Shared => clip.shared,
+        // Źródłem listy dla kosza jest już katalog `.trash`.
+        Album::Trash => true,
+    }
+}
+
+/// Sortowanie biblioteki według wybranego trybu (stabilne, bez alokacji pomocniczych).
+fn sort_clips(clips: &mut [share::ClipEntry], sort: Sort) {
+    match sort {
+        Sort::Newest => clips.sort_by(|a, b| b.order.cmp(&a.order)),
+        Sort::Oldest => clips.sort_by(|a, b| a.order.cmp(&b.order)),
+        Sort::Largest => clips.sort_by(|a, b| b.bytes.cmp(&a.bytes)),
+        Sort::Longest => clips.sort_by(|a, b| {
+            b.seconds
+                .partial_cmp(&a.seconds)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        }),
+        Sort::Title => clips.sort_by_cached_key(|clip| clip.title.to_lowercase()),
     }
 }

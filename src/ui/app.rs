@@ -147,6 +147,8 @@ pub enum Icon {
     External,
     Copy,
     Trash,
+    /// Strzałka w dół przy przyciskach filtrów.
+    Chevron,
 }
 
 // Bez `Eq`: `SetTrim(f64)` niesie ułamek sekundy (f64 nie jest Eq).
@@ -213,6 +215,25 @@ pub enum Action {
     ClearAlbum,
     /// Przełącza sekcję Ustawień.
     SettingsSection(usize),
+    /// Otwiera/zamyka menu filtra biblioteki.
+    ToggleMenu(MenuKind),
+    /// Zamyka menu filtra.
+    CloseMenu,
+    /// Filtr gry (None = wszystkie).
+    SetGameFilter(Option<String>),
+    /// Filtr widoczności.
+    SetVisibility(Visibility),
+    /// Sortowanie biblioteki.
+    SetSort(Sort),
+    /// Czyści wszystkie filtry biblioteki.
+    ClearFilters,
+    /// Gwiazdka „ulubione” na karcie klipu.
+    ToggleFavorite(usize),
+    /// Przywraca klip z kosza.
+    RestoreClip(usize),
+    /// Poprzedni / następny klip w podglądzie.
+    PrevClip,
+    NextClip,
     /// Pobierz FFmpeg bezpośrednio z GitHuba i zapisz ścieżkę.
     FixFfmpeg,
     /// Zainstaluj FFmpeg przez winget (alternatywa bez pobierania ZIP-a).
@@ -268,6 +289,60 @@ pub enum Album {
     Large,
     /// Klipy dłuższe niż 60 s.
     Long,
+    /// Klipy oznaczone gwiazdką.
+    Favorites,
+    /// Klipy z linkiem do udostępnienia.
+    Shared,
+    /// Kosz — ostatnio usunięte klipy.
+    Trash,
+}
+
+/// Widoczność klipów w bibliotece (filtr „Widoczność”).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Visibility {
+    All,
+    OnDevice,
+    Shared,
+}
+
+impl Visibility {
+    pub const fn title(self) -> &'static str {
+        match self {
+            Visibility::All => "Wszystkie",
+            Visibility::OnDevice => "Na urządzeniu",
+            Visibility::Shared => "Udostępnione",
+        }
+    }
+}
+
+/// Sortowanie biblioteki (filtr „Sortuj”).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Sort {
+    Newest,
+    Oldest,
+    Largest,
+    Longest,
+    Title,
+}
+
+impl Sort {
+    pub const fn title(self) -> &'static str {
+        match self {
+            Sort::Newest => "Najnowsze",
+            Sort::Oldest => "Najstarsze",
+            Sort::Largest => "Największe",
+            Sort::Longest => "Najdłuższe",
+            Sort::Title => "Nazwa A–Z",
+        }
+    }
+}
+
+/// Otwarte rozwinięte menu filtra w bibliotece.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum MenuKind {
+    Games,
+    Visibility,
+    Sort,
 }
 
 impl Album {
@@ -276,6 +351,9 @@ impl Album {
             Album::Recent => "Ostatnie 7 dni",
             Album::Large => "Duże klipy",
             Album::Long => "Długie klipy",
+            Album::Favorites => "Ulubione",
+            Album::Shared => "Udostępnione",
+            Album::Trash => "Ostatnio usunięte",
         }
     }
 
@@ -284,6 +362,9 @@ impl Album {
             Album::Recent => "Wszystko nagrane w tym tygodniu",
             Album::Large => "Ponad 100 MB — dobre do posprzątania",
             Album::Long => "Ponad minuta — sesje i dłuższe fragmenty",
+            Album::Favorites => "Klipy oznaczone gwiazdką",
+            Album::Shared => "Mają gotowy link do wklejenia",
+            Album::Trash => "Można je przywrócić do biblioteki",
         }
     }
 }
@@ -415,6 +496,16 @@ pub struct App {
     pub editing: Option<Editing>,
     /// Wybrana kolekcja (album) zawężająca bibliotekę.
     pub album: Option<Album>,
+    /// Filtr gry (None = wszystkie gry).
+    pub game_filter: Option<String>,
+    /// Filtr widoczności.
+    pub visibility: Visibility,
+    /// Sortowanie biblioteki.
+    pub sort: Sort,
+    /// Otwarte menu filtra (None = zamknięte).
+    pub popup: Option<MenuKind>,
+    /// Położenie przycisków filtrów (menu rozwija się pod nimi).
+    pub menu_anchors: [Rect; 3],
     /// Sekcja na stronie Ustawienia (0 = Nagrywanie, 1 = Aplikacja, …).
     pub settings_section: usize,
     /// Trwały problem pokazywany na stronie Start (brak FFmpeg, martwy silnik…).
@@ -526,6 +617,11 @@ impl App {
             search: String::new(),
             editing: None,
             album: None,
+            game_filter: None,
+            visibility: Visibility::All,
+            sort: Sort::Newest,
+            popup: None,
+            menu_anchors: [Rect::new(0, 0, 0, 0); 3],
             settings_section: 0,
             problem: None,
             engine_starting: false,
@@ -1106,7 +1202,7 @@ impl App {
             Action::DeleteClip(index) => {
                 if let Some(clip) = self.snapshot.clips.get(index) {
                     let path = clip.path.clone();
-                    let text = win32::wide("Usunąć ten klip razem z miniaturą i metadanymi?");
+                    let text = win32::wide("Przenieść klip do „Ostatnio usunięte”? Można go przywrócić.");
                     let caption = win32::wide("Usuwanie klipu");
                     let answer = unsafe {
                         win32::MessageBoxW(
@@ -1117,11 +1213,15 @@ impl App {
                         )
                     };
                     if answer == win32::IDYES {
-                        match crate::share::remove_clip(&path) {
-                            Ok(()) => {
+                        let cfg = self.snapshot.engine.clone();
+                        match crate::share::trash_clip(&cfg, &path) {
+                            Ok(_) => {
                                 self.selected_clip = None;
                                 self.page = Page::Clips;
-                                self.set_toast("Klip usunięty.", ToastKind::Success);
+                                self.set_toast(
+                                    "Klip przeniesiony do „Ostatnio usunięte”.",
+                                    ToastKind::Success,
+                                );
                                 task::refresh(&self.bus);
                             }
                             Err(error) => self.set_toast(error, ToastKind::Error),
@@ -1129,6 +1229,79 @@ impl App {
                     }
                 }
             }
+            Action::ToggleMenu(kind) => {
+                self.popup = if self.popup == Some(kind) {
+                    None
+                } else {
+                    Some(kind)
+                };
+                self.invalidate();
+            }
+            Action::CloseMenu => {
+                if self.popup.is_some() {
+                    self.popup = None;
+                    self.invalidate();
+                }
+            }
+            Action::SetGameFilter(game) => {
+                self.game_filter = game;
+                self.popup = None;
+                self.scroll = 0.0;
+                self.invalidate();
+            }
+            Action::SetVisibility(visibility) => {
+                self.visibility = visibility;
+                self.popup = None;
+                self.scroll = 0.0;
+                self.invalidate();
+            }
+            Action::SetSort(sort) => {
+                self.sort = sort;
+                self.popup = None;
+                self.scroll = 0.0;
+                self.invalidate();
+            }
+            Action::ClearFilters => {
+                self.album = None;
+                self.game_filter = None;
+                self.visibility = Visibility::All;
+                self.sort = Sort::Newest;
+                self.search.clear();
+                self.popup = None;
+                self.scroll = 0.0;
+                self.invalidate();
+            }
+            Action::ToggleFavorite(index) => {
+                if let Some(clip) = self.snapshot.clips.get(index) {
+                    let (path, favorite) = (clip.path.clone(), clip.favorite);
+                    match crate::share::set_favorite(&path, !favorite) {
+                        Ok(()) => {
+                            let text = if favorite {
+                                "Usunięto z ulubionych."
+                            } else {
+                                "Dodano do ulubionych."
+                            };
+                            self.set_toast(text, ToastKind::Success);
+                            task::refresh(&self.bus);
+                        }
+                        Err(error) => self.set_toast(error, ToastKind::Error),
+                    }
+                }
+            }
+            Action::RestoreClip(index) => {
+                if let Some(clip) = self.snapshot.trash.get(index) {
+                    let path = clip.path.clone();
+                    match crate::share::restore_clip(&self.snapshot.engine, &path) {
+                        Ok(_) => {
+                            self.set_toast("Klip przywrócony do biblioteki.", ToastKind::Success);
+                            task::refresh(&self.bus);
+                        }
+                        Err(error) => self.set_toast(error, ToastKind::Error),
+                    }
+                }
+            }
+            Action::PrevClip => self.step_clip(-1),
+            Action::NextClip => self.step_clip(1),
             Action::Noop => {}
             Action::Edit(field) => {
                 let current = match field {
@@ -1760,6 +1933,26 @@ impl App {
         // i przechwytuje kliknięcia (hotspoty rejestrowane później wygrywają).
         self.draw_onboarding(&mut painter, content);
         painter.destroy();
+    }
+
+    /// Przechodzi do poprzedniego/następnego klipu w podglądzie (jak strzałki w Medal).
+    fn step_clip(&mut self, delta: isize) {
+        let Some(index) = self.selected_clip else {
+            return;
+        };
+        let clips = &self.snapshot.clips;
+        if clips.is_empty() {
+            return;
+        }
+        let target = index as isize + delta;
+        if target < 0 || target as usize >= clips.len() {
+            return;
+        }
+        self.selected_clip = Some(target as usize);
+        self.scroll = 0.0;
+        self.trim_from = 0.0;
+        self.trim_to = clips[target as usize].seconds;
+        self.invalidate();
     }
 
     pub fn content_rect(&self, rect: Rect) -> Rect {

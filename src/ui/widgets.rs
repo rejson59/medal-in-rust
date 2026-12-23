@@ -463,6 +463,14 @@ impl App {
                     thin,
                 );
             }
+            Icon::Chevron => {
+                // Mała strzałka w dół (rozwijane menu filtrów).
+                let mid = x + w / 2;
+                let top = y + h * 2 / 5;
+                let bottom = y + h * 3 / 5;
+                p.line_ex(mid - w / 6, top, mid, bottom, color, thin);
+                p.line_ex(mid, bottom, mid + w / 6, top, color, thin);
+            }
             Icon::Clips => {
                 let r = Rect::new(x + w / 8, y + h / 5, x + w - w / 8, y + h - h / 5);
                 p.stroke(r, color, thin);

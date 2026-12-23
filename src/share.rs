@@ -263,6 +263,10 @@ pub struct ClipEntry {
     pub bytes: u64,
     pub created: String,
     pub order: u64,
+    /// Klip ma link do udostępnienia (metadana `share_url`).
+    pub shared: bool,
+    /// Klip oznaczony jako ulubiony (metadana `favorite`).
+    pub favorite: bool,
 }
 
 fn json_field(text: &str, key: &str) -> Option<String> {
@@ -298,8 +302,17 @@ fn json_field(text: &str, key: &str) -> Option<String> {
 
 /// All clips in the output directory, newest first.
 pub fn list_clips(cfg: &Config) -> Vec<ClipEntry> {
+    scan_clips(cfg, &cfg.output_dir)
+}
+
+/// Klipy przeniesione do kosza („Ostatnio usunięte”).
+pub fn list_trash(cfg: &Config) -> Vec<ClipEntry> {
+    scan_clips(cfg, &trash_dir(cfg))
+}
+
+fn scan_clips(cfg: &Config, folder: &Path) -> Vec<ClipEntry> {
     let mut entries: Vec<ClipEntry> = Vec::new();
-    let dir = match std::fs::read_dir(&cfg.output_dir) {
+    let dir = match std::fs::read_dir(folder) {
         Ok(dir) => dir,
         Err(_) => return entries,
     };
@@ -336,6 +349,12 @@ pub fn list_clips(cfg: &Config) -> Vec<ClipEntry> {
             .and_then(|v| v.parse::<u64>().ok())
             .map(|unix| fsutil::format_stamp(unix, cfg.tz_offset_minutes))
             .unwrap_or_else(|| fsutil::format_stamp(modified, cfg.tz_offset_minutes));
+        let shared = json_field(&sidecar, "share_url")
+            .map(|link| !link.trim().is_empty())
+            .unwrap_or(false);
+        let favorite = json_field(&sidecar, "favorite")
+            .map(|value| value.trim() == "true")
+            .unwrap_or(false);
         entries.push(ClipEntry {
             path,
             title,
@@ -344,6 +363,8 @@ pub fn list_clips(cfg: &Config) -> Vec<ClipEntry> {
             bytes,
             created,
             order: modified,
+            shared,
+            favorite,
         });
     }
     entries.sort_by(|a, b| b.order.cmp(&a.order));
@@ -532,6 +553,89 @@ pub fn set_poster(ff: &Ffmpeg, source: &Path, at: f64) -> Result<PathBuf, String
 }
 
 /// Deletes the clip together with its sidecar and thumbnail.
+/// Ustawia/usuwa metadaną `favorite` w sidecarze klipu (album „Ulubione”).
+pub fn set_favorite(path: &Path, favorite: bool) -> Result<(), String> {
+    let sidecar = sidecar_path(path);
+    let text = std::fs::read_to_string(&sidecar)
+        .map_err(|e| format!("brak metadanych klipu: {e}"))?;
+    let mut out = String::with_capacity(text.len() + 20);
+    let mut found = false;
+    for line in text.lines() {
+        if line.trim_start().starts_with("\"favorite\":") {
+            found = true;
+            out.push_str(&format!("  \"favorite\": {favorite},"));
+        } else {
+            out.push_str(line);
+        }
+        out.push('\n');
+    }
+    if !found {
+        if let Some(close) = out.rfind('}') {
+            out.insert_str(close, &format!("  \"favorite\": {favorite},\n"));
+        } else {
+            out.push_str(&format!("{{\n  \"favorite\": {favorite}\n}}\n"));
+        }
+    }
+    std::fs::write(&sidecar, out).map_err(|e| format!("nie moge zapisac metadanych: {e}"))
+}
+
+/// Katalog kosza („Ostatnio usunięte”) wewnątrz biblioteki klipów.
+pub fn trash_dir(cfg: &Config) -> PathBuf {
+    cfg.output_dir.join(".trash")
+}
+
+/// Przenosi klip (z metadanymi i miniaturą) do kosza zamiast kasować.
+pub fn trash_clip(cfg: &Config, path: &Path) -> Result<PathBuf, String> {
+    let dir = trash_dir(cfg);
+    std::fs::create_dir_all(&dir).map_err(|e| format!("nie moge utworzyc kosza: {e}"))?;
+    let name = path
+        .file_name()
+        .map(|name| name.to_owned())
+        .ok_or_else(|| String::from("klip bez nazwy"))?;
+    let mut target = dir.join(&name);
+    let mut counter = 1;
+    while target.exists() {
+        let stem = path
+            .file_stem()
+            .map(|stem| stem.to_string_lossy().to_string())
+            .unwrap_or_else(|| String::from("clip"));
+        target = dir.join(format!("{stem}-{counter}.mp4"));
+        counter += 1;
+    }
+    std::fs::rename(path, &target).map_err(|e| format!("nie moge przeniesc klipu: {e}"))?;
+    for (from, to) in [
+        (sidecar_path(path), sidecar_path(&target)),
+        (thumbnail_path(path), thumbnail_path(&target)),
+    ] {
+        if from.exists() {
+            let _ = std::fs::rename(&from, &to);
+        }
+    }
+    Ok(target)
+}
+
+/// Przywraca klip z kosza do biblioteki.
+pub fn restore_clip(cfg: &Config, path: &Path) -> Result<PathBuf, String> {
+    let target = cfg.output_dir.join(
+        path.file_name()
+            .map(|name| name.to_owned())
+            .ok_or_else(|| String::from("klip bez nazwy"))?,
+    );
+    if target.exists() {
+        return Err(format!("{} juz istnieje w bibliotece", target.display()));
+    }
+    std::fs::rename(path, &target).map_err(|e| format!("nie moge przywrocic klipu: {e}"))?;
+    for (from, to) in [
+        (sidecar_path(path), sidecar_path(&target)),
+        (thumbnail_path(path), thumbnail_path(&target)),
+    ] {
+        if from.exists() {
+            let _ = std::fs::rename(&from, &to);
+        }
+    }
+    Ok(target)
+}
+
 pub fn remove_clip(path: &Path) -> Result<(), String> {
     for candidate in [
         path.to_path_buf(),
