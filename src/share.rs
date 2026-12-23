@@ -477,12 +477,13 @@ fn encoder_args(kind: ffmpeg::EncoderKind, quality: u32) -> Vec<String> {
 }
 
 /// Czysta funkcja budująca argumenty FFmpeg dla wycinka `[from, from+duration)`.
-/// `-i <source>` i `<out>` dopisuje wywołujący.
+/// `<out>` dopisuje wywołujący.
 pub fn trim_args(
     from: f64,
     duration: Option<f64>,
     opts: &TrimOptions,
     video_args: &[String],
+    source: &Path,
 ) -> Vec<String> {
     let mut args: Vec<String> = ["-hide_banner", "-v", "error", "-y", "-nostdin"]
         .into_iter()
@@ -493,6 +494,7 @@ pub fn trim_args(
         args.push(format!("{:.3}", from));
     }
     args.push("-i".into());
+    args.push(source.to_string_lossy().into_owned());
     if let Some(duration) = duration {
         args.push("-t".into());
         args.push(format!("{:.3}", duration));
@@ -585,8 +587,7 @@ pub fn trim_with_options(
         Vec::new()
     };
     let mut command = Command::new(&ff.path);
-    command.args(trim_args(from, duration, &opts, &video_args));
-    command.arg(source);
+    command.args(trim_args(from, duration, &opts, &video_args, source));
     command.arg(&out);
     let output = command
         .output()
@@ -901,7 +902,14 @@ mod tests {
 
     #[test]
     fn trim_args_keep_fast_copy_by_default() {
-        let args = trim_args(2.5, Some(10.0), &TrimOptions::default(), &[]);
+        let args = trim_args(
+            2.5,
+            Some(10.0),
+            &TrimOptions::default(),
+            &[],
+            Path::new("in.mp4"),
+        );
+        assert!(args.windows(3).any(|w| w[0] == "-i" && w[1] == "in.mp4" && w[2] == "-t"));
         assert!(args.windows(2).any(|w| w[0] == "-ss" && w[1] == "2.500"));
         assert!(args.windows(2).any(|w| w[0] == "-t" && w[1] == "10.000"));
         assert!(args.windows(2).any(|w| w[0] == "-c" && w[1] == "copy"));
@@ -919,6 +927,7 @@ mod tests {
                 mute_mic: true,
             },
             &video,
+            Path::new("in.mp4"),
         );
         assert!(args.windows(2).any(|w| w[0] == "-map" && w[1] == "0:v:0"));
         assert!(args.windows(2).any(|w| w[0] == "-map" && w[1] == "0:a:0"));
@@ -933,6 +942,7 @@ mod tests {
                 ..TrimOptions::default()
             },
             &[],
+            Path::new("in.mp4"),
         );
         assert!(muted.contains(&String::from("-an")));
         assert!(!muted.contains(&String::from("-ss")));
