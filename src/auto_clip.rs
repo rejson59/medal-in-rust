@@ -15,7 +15,7 @@ use crate::config::Config;
 use crate::session::Shared;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Rule {
@@ -65,6 +65,7 @@ pub struct Watcher {
     cooldown: Duration,
     offset: u64,
     active: Option<PathBuf>,
+    last_modified: Option<SystemTime>,
     last_trigger: Option<Instant>,
 }
 
@@ -76,6 +77,7 @@ impl Watcher {
             cooldown: Duration::from_secs_f64(cfg.auto_clip_cooldown.max(0.0)),
             offset: 0,
             active: None,
+            last_modified: None,
             last_trigger: None,
         }
     }
@@ -124,19 +126,25 @@ impl Watcher {
         let path = self.active_file()?;
         if self.active.as_deref() != Some(path.as_path()) {
             self.active = Some(path.clone());
+            self.last_modified = None;
             self.offset = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
         }
         use std::io::{BufRead, BufReader, Seek, SeekFrom};
         let Ok(mut file) = std::fs::File::open(&path) else {
             return None;
         };
-        let Ok(len) = file.metadata().map(|m| m.len()) else {
+        let Ok(meta) = file.metadata() else {
             return None;
         };
-        if len < self.offset {
+        let len = meta.len();
+        let modified = meta.modified().ok();
+        if len < self.offset
+            || matches!((self.last_modified, modified), (Some(old), Some(new)) if new < old)
+        {
             // Log został obrócony / nadpisany od początku.
             self.offset = 0;
         }
+        self.last_modified = modified;
         if len == self.offset {
             return None;
         }
@@ -247,7 +255,7 @@ mod tests {
         };
         let mut watcher = Watcher::new(&cfg);
         let now = Instant::now();
-        std::fs::write(&path, b"killed first\n").unwrap();
+        std::fs::write(&path, b"killed first long line\n").unwrap();
         assert_eq!(watcher.poll(now), Some("Zabicie".to_string()));
         // Rotacja: plik skrócił się i ma nową zawartość.
         std::fs::write(&path, b"killed again\n").unwrap();
