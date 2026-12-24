@@ -1210,7 +1210,9 @@ impl App {
                         } else {
                             String::from("szybko")
                         };
-                        task::trim_clip(&self.bus, path, from, to, String::new(), opts, speed, false);
+                        task::trim_clip(
+                            &self.bus, path, clip.seconds, from, to, String::new(), opts, speed, false,
+                        );
                         self.set_toast(
                             format!("Przycinam klip ({mode}): {:.1} s – {:.1} s…", from, to),
                             ToastKind::Info,
@@ -1230,7 +1232,9 @@ impl App {
                             mute_audio: self.trim_mute_all,
                             mute_mic: self.trim_mute_mic && !self.trim_mute_all,
                         };
-                        task::trim_clip(&self.bus, path, from, to, String::new(), opts, 1.0, true);
+                        task::trim_clip(
+                            &self.bus, path, clip.seconds, from, to, String::new(), opts, 1.0, true,
+                        );
                         self.set_toast(
                             format!("Usuwam środek {:.1} s – {:.1} s i sklejam klip…", from, to),
                             ToastKind::Info,

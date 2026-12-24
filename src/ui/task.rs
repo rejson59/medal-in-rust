@@ -894,6 +894,7 @@ pub fn share_clip(bus: &Arc<Bus>, path: PathBuf) {
 pub fn trim_clip(
     bus: &Arc<Bus>,
     path: PathBuf,
+    original: f64,
     from: f64,
     to: f64,
     title: String,
@@ -920,9 +921,19 @@ pub fn trim_clip(
         match crate::share::edit_clip(&ffmpeg, &cfg, &path, from, to, title, &opts, speed, remove) {
             Ok(out) => {
                 let bytes = out.metadata().map(|meta| meta.len()).unwrap_or_default();
+                let kept = if to > from {
+                    to - from
+                } else {
+                    (original - from).max(0.0)
+                };
+                let seconds = if remove {
+                    (original - kept).max(0.0)
+                } else {
+                    kept / speed.abs().max(0.25)
+                };
                 bus.post(Event::Saved(Ok(SavedClip {
                     path: out,
-                    seconds: end.map(|to| to - from).unwrap_or(0.0),
+                    seconds,
                     bytes,
                     elapsed_ms: 0,
                     title: String::from("przycięty klip"),
