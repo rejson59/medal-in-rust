@@ -1956,7 +1956,7 @@ impl App {
 
         // Miniatura/klatka podglądu 16:9 po lewej.
         let preview_top = area.top + bar_h + self.px(14);
-        let preview_h = ((area.bottom - preview_top - self.px(180)).max(self.px(150)) as f32 * 0.8) as i32;
+        let preview_h = ((area.bottom - preview_top - self.px(220)).max(self.px(150)) as f32 * 0.8) as i32;
         let preview_w = ((preview_h as f32) * 16.0 / 9.0) as i32;
         let preview_w = preview_w.min(area.width() - self.px(320)).max(self.px(200));
         let preview = Rect::new(area.left, preview_top, area.left + preview_w, preview_top + preview_h);
@@ -2051,7 +2051,7 @@ impl App {
 
         // Edytor: oś czasu z uchwytami (przeciąganie) + akcje pod spodem.
         let trim_top = preview.bottom + self.px(18);
-        let trim = Rect::new(area.left, trim_top, area.right, trim_top + self.px(160));
+        let trim = Rect::new(area.left, trim_top, area.right, trim_top + self.px(200));
         self.card(p, trim);
         p.label(
             self.fonts.body_strong,
@@ -2226,6 +2226,54 @@ impl App {
                 palette.text_muted,
             );
         }
+
+        // Prędkość wycinka i usuwanie zaznaczonego fragmentu.
+        let edit_y = trim.top + self.px(162);
+        let mut ex = trim.left + self.px(16);
+        p.label(
+            self.fonts.small,
+            "Prędkość:",
+            Rect::new(ex, edit_y, ex + self.px(74), edit_y + opt_h),
+            palette.text_soft,
+        );
+        ex += self.px(78);
+        for speed in [0.5_f64, 1.0, 2.0] {
+            let label = if speed == 1.0 {
+                String::from("1×")
+            } else {
+                format!("{:.1}×", speed)
+            };
+            let w = p.text_width(self.fonts.small, &label) + self.px(24);
+            self.button(
+                p,
+                Rect::new(ex, edit_y, ex + w, edit_y + opt_h),
+                &label,
+                Action::SetTrimSpeed(speed),
+                if (self.trim_speed - speed).abs() < 0.01 {
+                    super::widgets::ButtonKind::Primary
+                } else {
+                    super::widgets::ButtonKind::Ghost
+                },
+                true,
+                None,
+            );
+            ex += w + self.px(8);
+        }
+        let remove_w = p.text_width(self.fonts.small, "Usuń zaznaczone") + self.px(24);
+        self.button(
+            p,
+            Rect::new(
+                trim.right - remove_w - self.px(16),
+                edit_y,
+                trim.right - self.px(16),
+                edit_y + opt_h,
+            ),
+            "Usuń zaznaczone",
+            Action::CutMiddle(index),
+            super::widgets::ButtonKind::Ghost,
+            valid,
+            None,
+        );
 
         // Pasek dolny: ścieżka + stan.
         let footer = Rect::new(trim.bottom + self.px(12), trim.bottom + self.px(12), area.right, area.bottom);

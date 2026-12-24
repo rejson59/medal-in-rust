@@ -192,6 +192,10 @@ pub enum Action {
     SetTrim(f64),
     /// Odetnij wybrany zakres i zapisz nowy klip.
     TrimClip(usize),
+    /// Usuń wybrany fragment ze środka klipu i zapisz nowy plik.
+    CutMiddle(usize),
+    /// Prędkość zapisywanego wycinka (0,5× / 1× / 2×).
+    SetTrimSpeed(f64),
     /// Dokładne cięcie co do klatki vs szybkie kopiowanie strumieni.
     ToggleTrimPrecise,
     /// Eksport wycinka bez dźwięku.
@@ -519,6 +523,8 @@ pub struct App {
     /// Zakres przycinania na karcie klipu (sekundy).
     pub trim_from: f64,
     pub trim_to: f64,
+    /// Prędkość zapisywanego wycinka (0,5 = spowolnij, 2 = przyspiesz).
+    pub trim_speed: f64,
     /// Dokładne cięcie (re-kodowanie) zamiast szybkiego `-c copy`.
     pub trim_precise: bool,
     /// Eksport bez dźwięku.
@@ -649,6 +655,7 @@ impl App {
             thumbnails: super::image::Thumbnails::new(),
             trim_from: 0.0,
             trim_to: 15.0,
+            trim_speed: 1.0,
             trim_precise: true,
             trim_mute_all: false,
             trim_mute_mic: false,
@@ -1158,6 +1165,7 @@ impl App {
                     self.selected_clip = Some(index);
                     self.page = Page::Clip;
                     self.scroll = 0.0;
+                    self.trim_speed = 1.0;
                     let clip = &self.snapshot.clips[index];
                     task::storyboard_clip(&self.bus, clip.path.clone(), clip.seconds);
                     self.invalidate();
@@ -1194,14 +1202,45 @@ impl App {
                             mute_audio: self.trim_mute_all,
                             mute_mic: self.trim_mute_mic && !self.trim_mute_all,
                         };
-                        let mode = if opts.precise { "dokładnie" } else { "szybko" };
-                        task::trim_clip(&self.bus, path, from, to, String::new(), opts);
+                        let speed = self.trim_speed;
+                        let mode = if (speed - 1.0).abs() > 0.01 {
+                            format!("prędkość {:.1}×", speed)
+                        } else if opts.precise {
+                            String::from("dokładnie")
+                        } else {
+                            String::from("szybko")
+                        };
+                        task::trim_clip(&self.bus, path, from, to, String::new(), opts, speed, false);
                         self.set_toast(
                             format!("Przycinam klip ({mode}): {:.1} s – {:.1} s…", from, to),
                             ToastKind::Info,
                         );
                     }
                 }
+            }
+            Action::CutMiddle(index) => {
+                if let Some(clip) = self.snapshot.clips.get(index) {
+                    let path = clip.path.clone();
+                    let (from, to) = (self.trim_from, self.trim_to);
+                    if to <= from + 0.2 {
+                        self.set_toast("Zaznacz fragment do usunięcia.", ToastKind::Error);
+                    } else {
+                        let opts = crate::share::TrimOptions {
+                            precise: true,
+                            mute_audio: self.trim_mute_all,
+                            mute_mic: self.trim_mute_mic && !self.trim_mute_all,
+                        };
+                        task::trim_clip(&self.bus, path, from, to, String::new(), opts, 1.0, true);
+                        self.set_toast(
+                            format!("Usuwam środek {:.1} s – {:.1} s i sklejam klip…", from, to),
+                            ToastKind::Info,
+                        );
+                    }
+                }
+            }
+            Action::SetTrimSpeed(speed) => {
+                self.trim_speed = speed;
+                self.invalidate();
             }
             Action::ToggleTrimPrecise => {
                 self.trim_precise = !self.trim_precise;
@@ -2189,6 +2228,7 @@ impl App {
         self.scroll = 0.0;
         self.trim_from = 0.0;
         self.trim_to = clips[target as usize].seconds;
+        self.trim_speed = 1.0;
         let clip = &clips[target as usize];
         task::storyboard_clip(&self.bus, clip.path.clone(), clip.seconds);
         self.invalidate();

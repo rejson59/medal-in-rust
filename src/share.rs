@@ -652,6 +652,134 @@ pub fn trim_with_options(
     Ok(out)
 }
 
+/// Czysta funkcja budująca argumenty FFmpeg dla edycji z filtrem:
+/// usunięcie zakresu `[from, to)` albo zmiana prędkości wycinka.
+/// `<out>` dopisuje wywołujący.
+pub fn edit_args(
+    from: f64,
+    to: f64,
+    speed: f64,
+    remove: bool,
+    opts: &TrimOptions,
+    video_args: &[String],
+    source: &Path,
+) -> Vec<String> {
+    let mut args: Vec<String> = ["-hide_banner", "-v", "error", "-y", "-nostdin"]
+        .into_iter()
+        .map(String::from)
+        .collect();
+    let audio_idx = if opts.mute_mic { 1 } else { 0 };
+    let (vf, af) = if remove {
+        let lo = from.min(to);
+        let hi = from.max(to);
+        let selection = format!("not(between(t\\,{:.3}\\,{:.3}))", lo, hi);
+        (
+            format!("[0:v]{},setpts=N/FRAME_RATE/TB[v]", selection),
+            format!("[0:a:{}]{},asetpts=N/SR/TB[a]", audio_idx, selection),
+        )
+    } else {
+        let factor = speed.abs().max(0.25);
+        (
+            format!("[0:v]setpts=PTS/{:.3}[v]", factor),
+            format!("[0:a:{}]atempo={:.3}[a]", audio_idx, factor),
+        )
+    };
+    if !remove && from > 0.0 {
+        args.push("-ss".into());
+        args.push(format!("{:.3}", from));
+    }
+    args.push("-i".into());
+    args.push(source.to_string_lossy().into_owned());
+    if !remove && to > from {
+        args.push("-t".into());
+        args.push(format!("{:.3}", to - from));
+    }
+    let mut graph = vf;
+    if !opts.mute_audio {
+        graph.push(';');
+        graph.push_str(&af);
+    }
+    args.push("-filter_complex".into());
+    args.push(graph);
+    args.extend(["-map", "[v]"].into_iter().map(String::from));
+    if opts.mute_audio {
+        args.push("-an".into());
+    } else {
+        args.extend(
+            ["-map", "[a]", "-c:a", "aac", "-b:a", "160k"]
+                .into_iter()
+                .map(String::from),
+        );
+    }
+    args.extend(video_args.iter().cloned());
+    args.extend(["-movflags", "+faststart"].into_iter().map(String::from));
+    args
+}
+
+/// Edycja klipu w oknie: usunięcie środka albo zmiana prędkości wycinka.
+/// Zwykłe przycinanie (`speed == 1.0`, `remove == false`) nadal używa szybkiego remuxu.
+pub fn edit_clip(
+    ff: &Ffmpeg,
+    cfg: &Config,
+    source: &Path,
+    from: f64,
+    to: f64,
+    title: Option<&str>,
+    opts: &TrimOptions,
+    speed: f64,
+    remove: bool,
+) -> Result<PathBuf, String> {
+    let from = from.max(0.0);
+    let to = to.max(0.0);
+    if !remove && (speed - 1.0).abs() < 0.01 {
+        return trim_with_options(
+            ff,
+            cfg,
+            source,
+            from,
+            if to > from { Some(to) } else { None },
+            title,
+            *opts,
+        );
+    }
+    if remove && to <= from + 0.2 {
+        return Err(String::from("Wybrany fragment do usunięcia jest zbyt krótki."));
+    }
+    let stem = source
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().to_string())
+        .unwrap_or_else(|| String::from("clip"));
+    let mut suffix = match title {
+        Some(title) => fsutil::sanitize_title(title),
+        None if remove => format!("bez-{:.0}-{:.0}", from, to),
+        None => format!("predkosc-{:.2}x-{:.0}-{:.0}", speed, from, to).replace('.', "_"),
+    };
+    suffix.push_str("-dokladny");
+    if opts.mute_audio {
+        suffix.push_str("-bez-dzwieku");
+    } else if opts.mute_mic {
+        suffix.push_str("-bez-mikrofonu");
+    }
+    let out = fsutil::unique_path(
+        source.parent().unwrap_or_else(|| Path::new(".")),
+        &format!("{}_{}", stem, suffix),
+        "mp4",
+    );
+    let video_args = encoder_args(precise_encoder(ff, cfg), cfg.quality);
+    let mut command = Command::new(&ff.path);
+    command.args(edit_args(from, to, speed, remove, opts, &video_args, source));
+    command.arg(&out);
+    let output = command
+        .output()
+        .map_err(|e| format!("nie mozna uruchomic FFmpeg: {}", e))?;
+    if !output.status.success() {
+        let err = String::from_utf8_lossy(&output.stderr);
+        let short: String = err.trim().chars().take(200).collect();
+        return Err(format!("edycja nie powiodla sie: {}", short));
+    }
+    Ok(out)
+}
+
 /// Eksport wycinka `[from, to)` do GIF-a.
 ///
 /// Dwie fazy w jednym przebiegu FFmpeg: `palettegen` liczy optymalną paletę
@@ -950,6 +1078,43 @@ mod tests {
         assert_eq!(parse_index("last", 3), Some(0));
         assert_eq!(parse_index("2", 3), Some(1));
         assert_eq!(parse_index("9", 3), None);
+    }
+
+    #[test]
+    fn edit_args_cut_middle_and_speed() {
+        let video = vec!["-c:v".into(), "libx264".into(), "-crf".into(), "21".into()];
+        let cut = edit_args(
+            3.0,
+            8.0,
+            1.0,
+            true,
+            &TrimOptions::default(),
+            &video,
+            Path::new("in.mp4"),
+        );
+        assert!(cut.windows(2).any(|w| w[0] == "-i" && w[1] == "in.mp4"));
+        assert!(!cut.contains(&String::from("-ss")));
+        assert!(cut
+            .iter()
+            .any(|a| a == "[0:v]not(between(t\\,3.000\\,8.000)),setpts=N/FRAME_RATE/TB[v]"));
+        assert!(cut.iter().any(|a| a == "[0:a:0]not(between(t\\,3.000\\,8.000)),asetpts=N/SR/TB[a]"));
+        assert!(cut.windows(2).any(|w| w[0] == "-map" && w[1] == "[v]"));
+        assert!(cut.windows(2).any(|w| w[0] == "-c:a" && w[1] == "aac"));
+
+        let slow = edit_args(
+            1.0,
+            6.0,
+            0.5,
+            false,
+            &TrimOptions { mute_audio: true, ..TrimOptions::default() },
+            &video,
+            Path::new("in.mp4"),
+        );
+        assert!(slow.windows(2).any(|w| w[0] == "-ss" && w[1] == "1.000"));
+        assert!(slow.windows(2).any(|w| w[0] == "-t" && w[1] == "5.000"));
+        assert!(slow.iter().any(|a| a == "[0:v]setpts=PTS/0.500[v]"));
+        assert!(slow.contains(&String::from("-an")));
+        assert!(!slow.iter().any(|a| a.starts_with("[0:a")));
     }
 
     #[test]
