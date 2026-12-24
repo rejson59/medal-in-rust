@@ -851,7 +851,7 @@ pub fn edit_clip(
         to,
         speed,
         remove,
-        opts,
+        &opts,
         &video_args,
         source,
         cfg.audio_separate,
