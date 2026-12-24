@@ -1324,7 +1324,7 @@ mod tests {
             .find(|w| w[0] == "-filter_complex")
             .map(|w| w[1].as_str())
             .unwrap();
-        assert!(slow_graph.contains("[0:v]setpts=PTS/0.500[v]"));
+        assert!(slow_graph.contains("[0:v]setpts=PTS/0.500,setpts=N/FRAME_RATE/TB[v]"));
         assert!(slow.contains(&String::from("-an")));
         assert!(!slow_graph.contains("[0:a"));
     }
