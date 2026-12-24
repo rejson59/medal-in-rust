@@ -1997,7 +1997,7 @@ impl App {
 
         // Miniatura/klatka podglądu 16:9 po lewej.
         let preview_top = area.top + bar_h + self.px(14);
-        let preview_h = ((area.bottom - preview_top - self.px(252)).max(self.px(150)) as f32 * 0.8) as i32;
+        let preview_h = ((area.bottom - preview_top - self.px(288)).max(self.px(150)) as f32 * 0.8) as i32;
         let preview_w = ((preview_h as f32) * 16.0 / 9.0) as i32;
         let preview_w = preview_w.min(area.width() - self.px(320)).max(self.px(200));
         let preview = Rect::new(area.left, preview_top, area.left + preview_w, preview_top + preview_h);
@@ -2092,7 +2092,7 @@ impl App {
 
         // Edytor: oś czasu z uchwytami (przeciąganie) + akcje pod spodem.
         let trim_top = preview.bottom + self.px(18);
-        let trim = Rect::new(area.left, trim_top, area.right, trim_top + self.px(232));
+        let trim = Rect::new(area.left, trim_top, area.right, trim_top + self.px(268));
         self.card(p, trim);
         p.label(
             self.fonts.body_strong,
@@ -2355,6 +2355,49 @@ impl App {
             super::widgets::ButtonKind::Ghost,
             valid,
             None,
+        );
+
+        // Opcjonalny podpis w rogu zapisywanego klipu.
+        let cap_y = trim.top + self.px(234);
+        let cap_h = self.px(28);
+        p.label(
+            self.fonts.small,
+            "Napis:",
+            Rect::new(
+                trim.left + self.px(16),
+                cap_y,
+                trim.left + self.px(72),
+                cap_y + cap_h,
+            ),
+            palette.text_soft,
+        );
+        let caption = self.clip_caption.clone();
+        self.text_field(
+            p,
+            Rect::new(
+                trim.left + self.px(76),
+                cap_y,
+                trim.right - self.px(210),
+                cap_y + cap_h,
+            ),
+            super::app::Field::ClipCaption,
+            &caption,
+            "np. ACE 1v5 (puste = bez napisu)",
+            Action::Edit(super::app::Field::ClipCaption),
+        );
+        let pos_label = if self.caption_top { "U góry" } else { "U dołu" };
+        let pos_w = p.text_width(self.fonts.small, pos_label) + self.px(24);
+        self.toggle_chip(
+            p,
+            Rect::new(
+                trim.right - pos_w - self.px(16),
+                cap_y,
+                trim.right - self.px(16),
+                cap_y + cap_h,
+            ),
+            pos_label,
+            Action::ToggleCaptionTop,
+            !self.caption_top,
         );
 
         // Pasek dolny: ścieżka + stan.

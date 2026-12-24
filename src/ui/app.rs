@@ -202,6 +202,8 @@ pub enum Action {
     SetTrimAudio(crate::share::AudioMode),
     /// Głośność zapisywanego wycinka (50 / 100 / 150 %).
     SetTrimVolume(u32),
+    /// Pozycja napisu na klipie (góra / dół).
+    ToggleCaptionTop,
     /// Uchwyt początku wycinka na timeline (przeciąganie).
     TrimHandleStart,
     /// Uchwyt końca wycinka na timeline (przeciąganie).
@@ -311,6 +313,8 @@ pub enum Field {
     UploadBucket,
     /// Plik albo folder z logami gry dla auto-klipu (`auto_clip.log`).
     AutoClipLog,
+    /// Krótki napis na klipie (np. „ACE 1v5”).
+    ClipCaption,
 }
 
 /// Kolekcja klipów (album) w bibliotece — liczona z metadanych, bez kopiowania plików.
@@ -533,6 +537,10 @@ pub struct App {
     pub trim_audio: crate::share::AudioMode,
     /// Głośność wycinka w procentach (100 = bez zmian).
     pub trim_volume: u32,
+    /// Opcjonalny napis na klipie (np. „ACE 1v5”).
+    pub clip_caption: String,
+    /// Napis u góry zamiast u dołu.
+    pub caption_top: bool,
     /// Filtr biblioteki (wpisany w polu szukania).
     pub search: String,
     /// Aktywnie edytowane pole tekstowe (jeśli jakieś).
@@ -661,6 +669,8 @@ impl App {
             trim_precise: true,
             trim_audio: crate::share::AudioMode::All,
             trim_volume: 100,
+            clip_caption: String::new(),
+            caption_top: false,
             search: String::new(),
             editing: None,
             album: None,
@@ -1182,6 +1192,8 @@ impl App {
                     self.trim_speed = 1.0;
                     self.trim_audio = crate::share::AudioMode::All;
                     self.trim_volume = 100;
+                    self.clip_caption.clear();
+                    self.caption_top = false;
                     let clip = &self.snapshot.clips[index];
                     task::storyboard_clip(&self.bus, clip.path.clone(), clip.seconds);
                     self.invalidate();
@@ -1217,6 +1229,8 @@ impl App {
                             precise: self.trim_precise,
                             audio: self.trim_audio,
                             volume_pct: self.trim_volume,
+                            caption: self.clip_caption.clone(),
+                            caption_top: self.caption_top,
                         };
                         let speed = self.trim_speed;
                         let mode = if (speed - 1.0).abs() > 0.01 {
@@ -1247,6 +1261,8 @@ impl App {
                             precise: true,
                             audio: self.trim_audio,
                             volume_pct: self.trim_volume,
+                            caption: self.clip_caption.clone(),
+                            caption_top: self.caption_top,
                         };
                         task::trim_clip(
                             &self.bus, path, clip.seconds, from, to, String::new(), opts, 1.0, true,
@@ -1271,6 +1287,10 @@ impl App {
             }
             Action::SetTrimVolume(pct) => {
                 self.trim_volume = pct;
+                self.invalidate();
+            }
+            Action::ToggleCaptionTop => {
+                self.caption_top = !self.caption_top;
                 self.invalidate();
             }
             Action::TrimHandleStart => {
@@ -1447,6 +1467,7 @@ impl App {
                     Field::UploadKey => self.snapshot.engine.upload_key.clone(),
                     Field::UploadBucket => self.snapshot.engine.upload_bucket.clone(),
                     Field::AutoClipLog => self.snapshot.engine.auto_clip_log.clone(),
+                    Field::ClipCaption => self.clip_caption.clone(),
                 };
                 let caret = current.chars().count();
                 self.editing = Some(Editing {
@@ -2254,6 +2275,8 @@ impl App {
         self.trim_speed = 1.0;
         self.trim_audio = crate::share::AudioMode::All;
         self.trim_volume = 100;
+        self.clip_caption.clear();
+        self.caption_top = false;
         let clip = &clips[target as usize];
         task::storyboard_clip(&self.bus, clip.path.clone(), clip.seconds);
         self.invalidate();
@@ -2668,6 +2691,11 @@ impl App {
                     }
                     Err(error) => self.set_toast(error, ToastKind::Error),
                 }
+            }
+            Field::ClipCaption => {
+                let chars: String = text.chars().take(60).collect();
+                self.clip_caption = chars;
+                self.invalidate();
             }
             Field::UploadUrl | Field::UploadKey | Field::UploadBucket => {
                 let field = editing.field;

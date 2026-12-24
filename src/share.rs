@@ -513,6 +513,10 @@ pub struct TrimOptions {
     pub audio: AudioMode,
     /// Głośność w procentach (100 = bez zmian, 50 / 100 / 150 w oknie).
     pub volume_pct: u32,
+    /// Opcjonalny napis w rogu klipu (puste = bez napisu).
+    pub caption: String,
+    /// Napis u góry zamiast u dołu.
+    pub caption_top: bool,
 }
 
 impl Default for TrimOptions {
@@ -521,8 +525,63 @@ impl Default for TrimOptions {
             precise: false,
             audio: AudioMode::All,
             volume_pct: 100,
+            caption: String::new(),
+            caption_top: false,
         }
     }
+}
+
+/// Ścieżka w filtrze FFmpeg: ukośniki do przodu i cytowany napęd (`'C\:/...'`).
+fn escape_filter_path(path: &Path) -> String {
+    let text = path.to_string_lossy().replace('\\', "/");
+    let mut out = String::from("'");
+    for ch in text.chars() {
+        match ch {
+            ':' => out.push_str("\\:"),
+            '\'' => out.push_str("\\'"),
+            '%' => out.push_str("\\%"),
+            _ => out.push(ch),
+        }
+    }
+    out.push('\'');
+    out
+}
+
+/// Zwraca filtr `drawtext` z napisem z pliku (bez problemów z cudzysłowami
+/// i polskimi znakami) albo komunikat, gdy brak czcionki systemowej.
+pub fn caption_filter(caption: &str, top: bool, source: &Path) -> Result<String, String> {
+    let text = caption.trim();
+    if text.is_empty() {
+        return Ok(String::new());
+    }
+    let windir = std::env::var("WINDIR").unwrap_or_else(|_| String::from("C:\\Windows"));
+    let fonts = Path::new(&windir).join("Fonts");
+    let font = ["arial.ttf", "segoeui.ttf", "consola.ttf"]
+        .iter()
+        .map(|name| fonts.join(name))
+        .find(|path| path.is_file())
+        .ok_or_else(|| String::from("Nie znalazłem czcionki systemowej do napisu."))?;
+    let dir = crate::paths::data_dir().join("captions");
+    std::fs::create_dir_all(&dir)
+        .map_err(|e| format!("Nie mogę zapisać napisu: {}", e))?;
+    let stem = source
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().to_string())
+        .unwrap_or_else(|| String::from("clip"));
+    let stem: String = stem
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+        .collect();
+    let textfile = dir.join(format!("{}.txt", stem));
+    std::fs::write(&textfile, text)
+        .map_err(|e| format!("Nie mogę zapisać napisu: {}", e))?;
+    let y = if top { "24" } else { "h-text_h-24" };
+    Ok(format!(
+        "drawtext=fontfile={}:textfile={}:fontsize=34:fontcolor=white:shadowcolor=black@0.85:shadowx=2:shadowy=2:x=w-text_w-24:y={}",
+        escape_filter_path(&font),
+        escape_filter_path(&textfile),
+        y
+    ))
 }
 
 fn volume_filter(opts: &TrimOptions) -> Option<String> {
@@ -603,6 +662,7 @@ pub fn trim_args(
     opts: &TrimOptions,
     video_args: &[String],
     source: &Path,
+    caption: &str,
 ) -> Vec<String> {
     let mut args: Vec<String> = ["-hide_banner", "-v", "error", "-y", "-nostdin"]
         .into_iter()
@@ -637,6 +697,9 @@ pub fn trim_args(
     if let Some(volume) = volume_filter(&opts) {
         // Filtr audio wymaga re-kodowania dźwięku; wideo nadal może być kopiowane.
         args.extend(["-af", &volume, "-c:a", "aac", "-b:a", "160k"].into_iter().map(String::from));
+    }
+    if !caption.is_empty() {
+        args.extend(["-vf", caption].into_iter().map(String::from));
     }
     args.extend(["-movflags", "+faststart"].into_iter().map(String::from));
     args
@@ -678,6 +741,16 @@ pub fn trim_with_options(
         Some(_) => return Err(String::from("`--to` musi byc wieksze od `--from`")),
         None => None,
     };
+    let caption = caption_filter(&opts.caption, opts.caption_top, source)?;
+    // Napis wymaga przerobienia obrazu — szybkie kopiowanie strumieni tu nie działa.
+    let opts = if !caption.is_empty() {
+        TrimOptions {
+            precise: true,
+            ..opts
+        }
+    } else {
+        opts
+    };
     let stem = source
         .file_stem()
         .map(|stem| stem.to_string_lossy().to_string())
@@ -690,6 +763,9 @@ pub fn trim_with_options(
         },
     };
     append_export_suffix(&mut suffix, &opts);
+    if !caption.is_empty() {
+        suffix.push_str("-napis");
+    }
     let out = fsutil::unique_path(
         source.parent().unwrap_or_else(|| Path::new(".")),
         &format!("{}_{}", stem, suffix),
@@ -701,7 +777,7 @@ pub fn trim_with_options(
         Vec::new()
     };
     let mut command = Command::new(&ff.path);
-    command.args(trim_args(from, duration, &opts, &video_args, source));
+    command.args(trim_args(from, duration, &opts, &video_args, source, &caption));
     command.arg(&out);
     let output = command
         .output()
@@ -726,6 +802,7 @@ pub fn edit_args(
     video_args: &[String],
     source: &Path,
     audio_separate: bool,
+    caption: &str,
 ) -> Vec<String> {
     let mut args: Vec<String> = ["-hide_banner", "-v", "error", "-y", "-nostdin"]
         .into_iter()
@@ -741,15 +818,17 @@ pub fn edit_args(
         ),
         AudioMode::All => (Some("[0:a:0]"), ""),
     };
-    let vf = if remove {
+    let vf_base = if remove {
         let lo = from.min(to);
         let hi = from.max(to);
-        format!(
-            "[0:v]not(between(t\\,{:.3}\\,{:.3})),setpts=N/FRAME_RATE/TB[v]",
-            lo, hi
-        )
+        format!("[0:v]not(between(t\\,{:.3}\\,{:.3})),setpts=N/FRAME_RATE/TB", lo, hi)
     } else {
-        format!("[0:v]setpts=PTS/{:.3}[v]", speed.abs().max(0.25))
+        format!("[0:v]setpts=PTS/{:.3}", speed.abs().max(0.25))
+    };
+    let vf = if caption.is_empty() {
+        format!("{}[v]", vf_base)
+    } else {
+        format!("{},{}{}", vf_base, caption, "[v]")
     };
     let mut graph = vf;
     if let Some(input) = audio_input {
@@ -830,6 +909,7 @@ pub fn edit_clip(
         precise: true,
         ..*opts
     };
+    let caption = caption_filter(&opts.caption, opts.caption_top, source)?;
     let stem = source
         .file_stem()
         .map(|stem| stem.to_string_lossy().to_string())
@@ -840,6 +920,9 @@ pub fn edit_clip(
         None => format!("predkosc-{:.2}x-{:.0}-{:.0}", speed, from, to).replace('.', "_"),
     };
     append_export_suffix(&mut suffix, &opts);
+    if !caption.is_empty() {
+        suffix.push_str("-napis");
+    }
     let out = fsutil::unique_path(
         source.parent().unwrap_or_else(|| Path::new(".")),
         &format!("{}_{}", stem, suffix),
@@ -856,6 +939,7 @@ pub fn edit_clip(
         &video_args,
         source,
         cfg.audio_separate,
+        &caption,
     ));
     command.arg(&out);
     let output = command
@@ -1181,6 +1265,7 @@ mod tests {
             &video,
             Path::new("in.mp4"),
             false,
+            "",
         );
         assert!(cut.windows(2).any(|w| w[0] == "-i" && w[1] == "in.mp4"));
         assert!(!cut.contains(&String::from("-ss")));
@@ -1203,6 +1288,7 @@ mod tests {
             &video,
             Path::new("in.mp4"),
             false,
+            "",
         );
         assert!(slow.windows(2).any(|w| w[0] == "-ss" && w[1] == "1.000"));
         assert!(slow.windows(2).any(|w| w[0] == "-t" && w[1] == "5.000"));
@@ -1214,6 +1300,20 @@ mod tests {
         assert!(slow_graph.contains("[0:v]setpts=PTS/0.500[v]"));
         assert!(slow.contains(&String::from("-an")));
         assert!(!slow_graph.contains("[0:a"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn caption_filter_escapes_windows_path() {
+        let filter = caption_filter("ACE 1v5", false, Path::new("clips/test.mp4")).unwrap();
+        assert!(filter.starts_with("drawtext=fontfile="));
+        assert!(filter.contains("'C\\:/Windows/Fonts/"));
+        assert!(filter.contains(":textfile='"));
+        assert!(filter.contains("y=h-text_h-24"));
+        assert_eq!(
+            caption_filter("", false, Path::new("clips/test.mp4")).unwrap(),
+            ""
+        );
     }
 
     #[test]
@@ -1235,6 +1335,7 @@ mod tests {
             &TrimOptions::default(),
             &[],
             Path::new("in.mp4"),
+            "",
         );
         assert!(args.windows(3).any(|w| w[0] == "-i" && w[1] == "in.mp4" && w[2] == "-t"));
         assert!(args.windows(2).any(|w| w[0] == "-ss" && w[1] == "2.500"));
@@ -1255,6 +1356,7 @@ mod tests {
             },
             &video,
             Path::new("in.mp4"),
+            "",
         );
         assert!(args.windows(2).any(|w| w[0] == "-map" && w[1] == "0:v:0"));
         assert!(args.windows(2).any(|w| w[0] == "-map" && w[1] == "0:a:0"));
@@ -1270,6 +1372,7 @@ mod tests {
             },
             &[],
             Path::new("in.mp4"),
+            "",
         );
         assert!(muted.contains(&String::from("-an")));
         assert!(muted.windows(2).any(|w| w[0] == "-c" && w[1] == "copy"));
@@ -1287,6 +1390,7 @@ mod tests {
             },
             &[],
             Path::new("in.mp4"),
+            "",
         );
         assert!(only_mic.windows(2).any(|w| w[0] == "-map" && w[1] == "0:a:1"));
 
@@ -1299,6 +1403,7 @@ mod tests {
             },
             &[],
             Path::new("in.mp4"),
+            "",
         );
         assert!(loud.windows(2).any(|w| w[0] == "-af" && w[1] == "volume=1.50"));
         assert!(loud.windows(2).any(|w| w[0] == "-c:a" && w[1] == "aac"));
@@ -1313,6 +1418,7 @@ mod tests {
             &[],
             Path::new("in.mp4"),
             true,
+            "",
         );
         let graph = sep
             .windows(2)

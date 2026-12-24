@@ -34,6 +34,9 @@ Windows i paczkę z plikami `.sha256` w
 - **Więcej w edytorze**: „Usuń zaznaczone” (wytnij środek i złącz części),
   prędkość zapisu wycinka 0,5× / 1× / 2× oraz wybór dźwięku (*Wszystko /
   Tylko gra / Tylko mikrofon / Bez dźwięku*) i głośności (50 / 100 / 150 %).
+- **Podpis na klipie** (np. „ACE 1v5”) u góry lub u dołu oraz **przyciski
+  „Otwórz / Przytnij”** na pasku po zapisaniu klipu i skróty klawiszowe
+  (`Ctrl+F`, strzałki, `Delete`, `Backspace`, `Enter`, `Esc`).
 
 ## [1.9.3] — 2026-12-19
 
