@@ -8,6 +8,7 @@ on:
 
 permissions:
   contents: read
+  issues: write
 
 env:
   CARGO_TERM_COLOR: never
@@ -63,6 +64,13 @@ jobs:
           name: build-log-${{ matrix.os }}
           path: build.log
           if-no-files-found: ignore
+      - name: DEBUG log do issue
+        if: failure()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh issue comment 1 --body "### DEBUG build ${{ matrix.os }}"$'\n'"\`\`\`"$'\n'"$(tail -n 70 build.log 2>/dev/null || echo brak)"$'\n'"\`\`\`" || true
 
   desktop:
     name: desktop UI (Windows, .exe verification)
