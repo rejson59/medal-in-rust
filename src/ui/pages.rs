@@ -261,13 +261,23 @@ impl App {
         p.fill(bar, palette.window);
         p.hline(bar.top, bar.left, bar.right, palette.border);
 
+        let toast = self.toast.clone();
+        let saved_index = toast
+            .as_ref()
+            .and_then(|toast| toast.clip.as_ref())
+            .and_then(|path| self.snapshot.clips.iter().position(|clip| &clip.path == path));
+        let actions_w = if saved_index.is_some() {
+            self.px(180)
+        } else {
+            0
+        };
         let text_rect = Rect::new(
             bar.left + self.px(28),
             bar.top,
-            bar.right - self.px(20),
+            bar.right - self.px(20) - actions_w,
             bar.bottom,
         );
-        match &self.toast {
+        match toast {
             Some(toast) => {
                 let color = match toast.kind {
                     super::task::ToastKind::Error => palette.danger,
@@ -278,12 +288,43 @@ impl App {
             }
             None => {
                 let hint = if self.snapshot.running {
-                    "Bufor działa w tle. F8 zapisuje klip, F5 odświeża, Ctrl+1..4 zmienia stronę."
+                    "F8 zapisuje klip, Ctrl+F szuka, Ctrl+1..4 zmienia stronę, ‹ › i Delete działają na karcie klipu."
                 } else {
                     "Bufor jest wyłączony — uruchom go, żeby zapisywać klipy z ostatnich sekund."
                 };
                 p.label(self.fonts.small, hint, text_rect, palette.text_muted);
             }
+        }
+        // Po zapisie klipu: „Otwórz” i „Przytnij” od razu na pasku.
+        if let Some(index) = saved_index {
+            let y = bar.top + self.px(5);
+            let h = self.px(24);
+            let trim_w = self.px(84);
+            let trim = Rect::new(
+                bar.right - self.px(12) - trim_w,
+                y,
+                bar.right - self.px(12),
+                y + h,
+            );
+            self.button(
+                p,
+                trim,
+                "Przytnij",
+                Action::OpenClipDetail(index),
+                super::widgets::ButtonKind::Primary,
+                true,
+                None,
+            );
+            let open_w = self.px(76);
+            self.button(
+                p,
+                Rect::new(trim.left - self.px(6) - open_w, y, trim.left - self.px(6), y + h),
+                "Otwórz",
+                Action::OpenClip(index),
+                super::widgets::ButtonKind::Ghost,
+                true,
+                None,
+            );
         }
     }
 

@@ -429,6 +429,8 @@ pub struct Toast {
     pub text: String,
     pub kind: ToastKind,
     pub until: u64,
+    /// Zapisany klip, który można od razu otworzyć albo przytnąć z paska.
+    pub clip: Option<std::path::PathBuf>,
 }
 
 #[derive(Clone, Debug)]
@@ -890,16 +892,28 @@ impl App {
     }
 
     pub fn set_toast(&mut self, text: impl Into<String>, kind: ToastKind) {
+        self.set_clip_toast(text, kind, None);
+    }
+
+    /// Powiadomienie z przyciskami „Otwórz / Przytnij” dla nowego klipu.
+    pub fn set_clip_toast(
+        &mut self,
+        text: impl Into<String>,
+        kind: ToastKind,
+        clip: Option<std::path::PathBuf>,
+    ) {
         let text = text.into();
         match kind {
             ToastKind::Error => crate::logging::log_error("ui", &text),
             ToastKind::Success => crate::logging::log_info("ui", &text),
             ToastKind::Info => crate::logging::log_info("ui", &text),
         }
+        let seconds = if clip.is_some() { 10 } else { 6 };
         self.toast = Some(Toast {
             text,
             kind,
-            until: now_secs() + 6,
+            until: now_secs() + seconds,
+            clip,
         });
         self.invalidate();
     }
@@ -1931,7 +1945,7 @@ impl App {
             }
             Event::Provider(text) => self.provider = text,
             Event::Saved(Ok(saved)) => {
-                self.set_toast(
+                self.set_clip_toast(
                     format!(
                         "Klip zapisany: {} ({}, {:.1} s, {} ms)",
                         saved
@@ -1944,6 +1958,7 @@ impl App {
                         saved.elapsed_ms
                     ),
                     ToastKind::Success,
+                    Some(saved.path.clone()),
                 );
                 task::refresh(&self.bus);
             }
@@ -2737,6 +2752,10 @@ impl App {
                         self.set_page(page);
                     }
                 }
+                0x46 => {
+                    self.set_page(Page::Clips);
+                    self.dispatch(Action::Edit(Field::Search));
+                }
                 0x53 => self.dispatch(Action::Save),
                 0x52 => self.dispatch(Action::Refresh),
                 0x57 | 0x51 => self.dispatch(Action::Close),
@@ -2754,10 +2773,38 @@ impl App {
             win32::VK_F5 => self.dispatch(Action::Refresh),
             win32::VK_F8 => self.dispatch(Action::Save),
             win32::VK_ESCAPE => {
-                if self.settings.close_to_tray {
+                if self.popup.is_some() {
+                    self.dispatch(Action::CloseMenu);
+                } else if self.page == Page::Clip {
+                    self.dispatch(Action::BackToClips);
+                } else if self.toast.is_some() {
+                    self.toast = None;
+                    self.invalidate();
+                } else if self.settings.close_to_tray {
                     self.hide_to_tray();
                 } else {
                     self.close_or_hide();
+                }
+            }
+            win32::VK_BACK if self.page == Page::Clip => self.dispatch(Action::BackToClips),
+            win32::VK_LEFT | win32::VK_RIGHT if self.page == Page::Clip => {
+                self.dispatch(if key == win32::VK_LEFT {
+                    Action::PrevClip
+                } else {
+                    Action::NextClip
+                });
+            }
+            win32::VK_RETURN if self.page == Page::Clip => {
+                if let Some(index) = self.selected_clip {
+                    self.dispatch(Action::OpenClip(index));
+                }
+            }
+            win32::VK_DELETE
+                if matches!(self.page, Page::Clip | Page::Clips)
+                    && self.album != Some(Album::Trash) =>
+            {
+                if let Some(index) = self.selected_clip {
+                    self.dispatch(Action::DeleteClip(index));
                 }
             }
             _ => {}

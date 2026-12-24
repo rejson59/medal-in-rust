@@ -81,13 +81,18 @@ Program szuka `medal.exe` obok siebie (a potem w `PATH`), nigdy „w katalogu bi
 | `Ctrl+1` … `Ctrl+4` | Start, Biblioteka, Albumy, Gry (Ustawienia: zębatka na dole paska) |
 | `F5`, `Ctrl+R` | odśwież stan (status, klipy, logi) |
 | `F8`, `Ctrl+S` | zapisz klip z bufora |
+| `Ctrl+F` | szukanie klipów (przechodzi na Bibliotekę) |
 | `Ctrl+U` | sprawdź aktualizacje (przechodzi na stronę Aktualizacje) |
 | `Ctrl+,` | Ustawienia |
 | `Ctrl+M` | minimalizuj (do zasobnika, jeśli tak ustawiono) |
-| `Esc`, `Ctrl+W`, `Ctrl+Q` | ukryj okno / zamknij według ustawień |
+| `←`, `→` | poprzedni / następny klip na karcie klipu |
+| `Enter` | otwórz klip z karty w systemowym odtwarzaczu |
+| `Backspace`, `Esc` | powrót z karty klipu (lub zamknięcie menu / wygaszenie paska) |
+| `Delete` | przenieś zaznaczony klip do „Ostatnio usunięte” (z potwierdzeniem) |
+| `Esc`, `Ctrl+W`, `Ctrl+Q` | ukryj okno / zamknij według ustawień (gdy nie ma menu, karty ani paska) |
 
-Skróty nie przechwytują pisania: nie ma pól tekstowych, a wszystkie kombinacje
-wymagają `Ctrl` lub klawisza funkcyjnego.
+Skróty nie przechwytują pisania: podczas edycji pola tekstowego pierwszeństwo
+mają klawisze kursora, Enter i Escape.
 
 ## Gdy coś nie działa
 

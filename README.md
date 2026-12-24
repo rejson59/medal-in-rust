@@ -149,7 +149,7 @@ i nie zabiera klatek grze.
 - **aktualizacje z GitHuba** (albo z własnego manifestu JSON): sprawdzenie wersji,
   changelog, pobranie instalatora z postępem, instalacja po potwierdzeniu,
 - **log do pliku** z rotacją 1 MiB, ustawienia i stan okna w `%LOCALAPPDATA%\medal\settings.toml`,
-- skróty: `Ctrl+1..5` (strony), `F8`/`Ctrl+S` (klip), `F5` (odśwież), `Esc` (ukryj).
+- skróty: `Ctrl+1..5` (strony), `Ctrl+F` (szukaj), `F8`/`Ctrl+S` (klip), `F5` (odśwież), `← →` i `Delete` na karcie klipu, `Esc` (powrót / ukryj).
 
 Wszystko bez nowych zależności: Win32, GDI, DWM, WinHTTP i własny generator `.res`
 (ikona, wersja, manifest DPI) są wołane bezpośrednio. Szczegóły i tabela plików:
