@@ -504,6 +504,7 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
+          exec > >(tee -a build.log) 2>&1
           ffmpeg -hide_banner -v error -y \
             -f lavfi -i testsrc2=size=320x180:rate=30 \
             -f lavfi -i sine=frequency=440:sample_rate=48000 \
@@ -523,11 +524,13 @@ jobs:
             ffprobe -v error -show_entries stream=codec_type -of csv=p=0 "$f" | grep -q video
           done
           echo "[e2e] walidacja" >> build.log
+          set -x
           slow=$(ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 /tmp/medal-selftest/editor_*predkosc*.mp4)
           awk -v d="$slow" 'BEGIN { exit !(d > 7.0 && d < 9.0) }'
           cut=$(ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 /tmp/medal-selftest/editor_*bez-2-4*.mp4)
           awk -v d="$cut" 'BEGIN { exit !(d > 3.5 && d < 4.5) }'
           ls -l /tmp/medal-selftest/editor*.mp4
+          set +x
 
 
 
