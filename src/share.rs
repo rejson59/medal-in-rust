@@ -1094,10 +1094,13 @@ mod tests {
         );
         assert!(cut.windows(2).any(|w| w[0] == "-i" && w[1] == "in.mp4"));
         assert!(!cut.contains(&String::from("-ss")));
-        assert!(cut
-            .iter()
-            .any(|a| a == "[0:v]not(between(t\\,3.000\\,8.000)),setpts=N/FRAME_RATE/TB[v]"));
-        assert!(cut.iter().any(|a| a == "[0:a:0]not(between(t\\,3.000\\,8.000)),asetpts=N/SR/TB[a]"));
+        let graph = cut
+            .windows(2)
+            .find(|w| w[0] == "-filter_complex")
+            .map(|w| w[1].as_str())
+            .unwrap();
+        assert!(graph.contains("[0:v]not(between(t\\,3.000\\,8.000)),setpts=N/FRAME_RATE/TB[v]"));
+        assert!(graph.contains("[0:a:0]not(between(t\\,3.000\\,8.000)),asetpts=N/SR/TB[a]"));
         assert!(cut.windows(2).any(|w| w[0] == "-map" && w[1] == "[v]"));
         assert!(cut.windows(2).any(|w| w[0] == "-c:a" && w[1] == "aac"));
 
@@ -1112,9 +1115,14 @@ mod tests {
         );
         assert!(slow.windows(2).any(|w| w[0] == "-ss" && w[1] == "1.000"));
         assert!(slow.windows(2).any(|w| w[0] == "-t" && w[1] == "5.000"));
-        assert!(slow.iter().any(|a| a == "[0:v]setpts=PTS/0.500[v]"));
+        let slow_graph = slow
+            .windows(2)
+            .find(|w| w[0] == "-filter_complex")
+            .map(|w| w[1].as_str())
+            .unwrap();
+        assert!(slow_graph.contains("[0:v]setpts=PTS/0.500[v]"));
         assert!(slow.contains(&String::from("-an")));
-        assert!(!slow.iter().any(|a| a.starts_with("[0:a")));
+        assert!(!slow_graph.contains("[0:a"));
     }
 
     #[test]
