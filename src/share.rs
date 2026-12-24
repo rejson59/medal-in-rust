@@ -733,12 +733,12 @@ pub fn edit_args(
         .collect();
     let audio_input = match opts.audio {
         AudioMode::Mute => None,
-        AudioMode::GameOnly => Some(String::from("[0:a:0]")),
-        AudioMode::MicOnly => Some(String::from("[0:a:1]")),
-        AudioMode::All if audio_separate => {
-            Some(String::from("[0:a:0][0:a:1]amix=inputs=2:duration=first:normalize=0"))
-        }
-        AudioMode::All => Some(String::from("[0:a:0]")),
+        AudioMode::GameOnly => Some(String::from("[0:a:0],")),
+        AudioMode::MicOnly => Some(String::from("[0:a:1],")),
+        AudioMode::All if audio_separate => Some(String::from(
+            "[0:a:0][0:a:1]amix=inputs=2:duration=first:normalize=0,",
+        )),
+        AudioMode::All => Some(String::from("[0:a:0],")),
     };
     let vf = if remove {
         let lo = from.min(to);
@@ -761,7 +761,6 @@ pub fn edit_args(
         };
         graph.push(';');
         graph.push_str(&input);
-        graph.push(',');
         graph.push_str(&step);
         if let Some(volume) = volume_filter(opts) {
             graph.push(',');
