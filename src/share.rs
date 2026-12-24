@@ -899,7 +899,7 @@ pub fn edit_clip(
             from,
             if to > from { Some(to) } else { None },
             title,
-            *opts,
+            opts.clone(),
         );
     }
     if remove && to <= from + 0.2 {
