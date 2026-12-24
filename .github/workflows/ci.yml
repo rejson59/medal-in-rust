@@ -8,7 +8,6 @@ on:
 
 permissions:
   contents: read
-  issues: write
 
 env:
   CARGO_TERM_COLOR: never
@@ -525,13 +524,6 @@ jobs:
           awk -v d="$cut" 'BEGIN { exit !(d > 3.5 && d < 4.5) }'
           ls -l /tmp/medal-selftest/editor*.mp4
 
-      - name: DEBUG log do issue
-        if: failure()
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          gh issue comment 1 --body "### DEBUG selftest"$'\n'"\`\`\`"$'\n'"$(tail -n 70 build.log 2>/dev/null || echo brak)"$'\n'"\`\`\`" || true
 
       - name: Podsumowanie selftestu
         if: always()

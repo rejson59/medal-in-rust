@@ -830,33 +830,48 @@ pub fn edit_args(
     let vf_base = if remove {
         let lo = from.min(to);
         let hi = from.max(to);
-        format!("[0:v]not(between(t\\,{:.3}\\,{:.3})),setpts=N/FRAME_RATE/TB", lo, hi)
+        format!(
+            "[0:v]trim=start=0:end={:.3},setpts=PTS-STARTPTS[v0];[0:v]trim=start={:.3},setpts=PTS-STARTPTS[v1];[v0][v1]concat=n=2:v=1:a=0,setpts=N/FRAME_RATE/TB",
+            lo, hi
+        )
     } else {
         format!("[0:v]setpts=PTS/{:.3}", speed.abs().max(0.25))
     };
     let vf = if caption.is_empty() {
-        format!("{}[v]", vf_base)
+        if remove {
+            format!("{}[v]", vf_base)
+        } else {
+            format!("{},setpts=N/FRAME_RATE/TB[v]", vf_base)
+        }
     } else {
         format!("{},{}{}", vf_base, caption, "[v]")
     };
     let mut graph = vf;
     if let Some(input) = audio_input {
-        let step = if remove {
+        if remove {
             let lo = from.min(to);
             let hi = from.max(to);
-            format!("not(between(t\\,{:.3}\\,{:.3})),asetpts=N/SR/TB", lo, hi)
+            graph.push(';');
+            graph.push_str(&format!(
+                "{}atrim=start=0:end={:.3},asetpts=PTS-STARTPTS[a0];{}atrim=start={:.3},asetpts=PTS-STARTPTS[a1];[a0][a1]concat=n=2:v=0:a=1",
+                input, lo, input, hi
+            ));
+            if let Some(volume) = volume_filter(opts) {
+                graph.push(',');
+                graph.push_str(&volume);
+            }
+            graph.push_str("[a]");
         } else {
-            format!("atempo={:.3}", speed.abs().max(0.25))
-        };
-        graph.push(';');
-        graph.push_str(input);
-        graph.push_str(audio_prefix);
-        graph.push_str(&step);
-        if let Some(volume) = volume_filter(opts) {
-            graph.push(',');
-            graph.push_str(&volume);
+            graph.push(';');
+            graph.push_str(input);
+            graph.push_str(audio_prefix);
+            graph.push_str(&format!("atempo={:.3}", speed.abs().max(0.25)));
+            if let Some(volume) = volume_filter(opts) {
+                graph.push(',');
+                graph.push_str(&volume);
+            }
+            graph.push_str("[a]");
         }
-        graph.push_str("[a]");
     }
     if !remove && from > 0.0 {
         args.push("-ss".into());
@@ -1283,8 +1298,11 @@ mod tests {
             .find(|w| w[0] == "-filter_complex")
             .map(|w| w[1].as_str())
             .unwrap();
-        assert!(graph.contains("[0:v]not(between(t\\,3.000\\,8.000)),setpts=N/FRAME_RATE/TB[v]"));
-        assert!(graph.contains("[0:a:0]not(between(t\\,3.000\\,8.000)),asetpts=N/SR/TB[a]"));
+        assert!(graph.contains("[0:v]trim=start=0:end=3.000,setpts=PTS-STARTPTS[v0]"));
+        assert!(graph.contains("[0:v]trim=start=8.000,setpts=PTS-STARTPTS[v1]"));
+        assert!(graph.contains("[v0][v1]concat=n=2:v=1:a=0,setpts=N/FRAME_RATE/TB[v]"));
+        assert!(graph.contains("[0:a:0]atrim=start=0:end=3.000,asetpts=PTS-STARTPTS[a0]"));
+        assert!(graph.contains("[0:a:0]atrim=start=8.000,asetpts=PTS-STARTPTS[a1]"));
         assert!(cut.windows(2).any(|w| w[0] == "-map" && w[1] == "[v]"));
         assert!(cut.windows(2).any(|w| w[0] == "-c:a" && w[1] == "aac"));
 
