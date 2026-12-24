@@ -182,6 +182,8 @@ medal clips                       # tabela: data, długość, rozmiar, tytuł, g
 medal clips --json                # to samo dla skryptów
 medal open 2                      # otwórz drugi klip w systemowym odtwarzaczu
 medal trim 1 --from 3 --to 12     # wytnij 3-12 s bez ponownego kodowania
+medal trim 1 --from 2 --to 4 --remove-middle          # wytnij środek i złącz
+medal trim 1 --from 3 --to 12 --speed 0.5 --caption "ACE 1v5"
 medal rename 1 "ace 1v5"          # zmiana nazwy (data zostaje, tytuł się zmienia)
 medal rm 3                        # usuwa klip + metadane + miniaturę
 ```

@@ -647,7 +647,38 @@ fn trim_command(cfg: &Config, args: &cli::Args) -> i32 {
         }
     };
     let from = args.from.unwrap_or(0.0);
-    match share::trim(&ff, &source, from, args.to, args.title.as_deref()) {
+    let to = args.to.unwrap_or(0.0);
+    let audio = match args.audio_mode.as_deref().unwrap_or("").to_ascii_lowercase().as_str() {
+        "game" | "gra" => share::AudioMode::GameOnly,
+        "mic" | "mikrofon" => share::AudioMode::MicOnly,
+        "mute" | "none" | "off" => share::AudioMode::Mute,
+        _ => {
+            if args.no_audio {
+                share::AudioMode::Mute
+            } else {
+                share::AudioMode::All
+            }
+        }
+    };
+    let opts = share::TrimOptions {
+        precise: args.speed.is_some() || args.remove_middle || args.caption.is_some(),
+        audio,
+        volume_pct: args.volume.unwrap_or(100).clamp(0, 300),
+        caption: args.caption.clone().unwrap_or_default(),
+        caption_top: args.caption_top,
+    };
+    let speed = args.speed.unwrap_or(1.0).clamp(0.25, 4.0);
+    match share::edit_clip(
+        &ff,
+        &cfg,
+        &source,
+        from,
+        to,
+        args.title.as_deref(),
+        &opts,
+        speed,
+        args.remove_middle,
+    ) {
         Ok(path) => {
             println!("przycieto: {}", path.display());
             0

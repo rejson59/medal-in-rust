@@ -556,9 +556,18 @@ pub fn caption_filter(caption: &str, top: bool, source: &Path) -> Result<String,
     }
     let windir = std::env::var("WINDIR").unwrap_or_else(|_| String::from("C:\\Windows"));
     let fonts = Path::new(&windir).join("Fonts");
-    let font = ["arial.ttf", "segoeui.ttf", "consola.ttf"]
+    let mut candidates: Vec<PathBuf> = ["arial.ttf", "segoeui.ttf", "consola.ttf"]
         .iter()
         .map(|name| fonts.join(name))
+        .collect();
+    // Ścieżki systemowe używane m.in. przez selftest na Linuxie.
+    candidates.extend([
+        PathBuf::from("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
+        PathBuf::from("/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf"),
+        PathBuf::from("/usr/share/fonts/truetype/freefont/FreeSans.ttf"),
+    ]);
+    let font = candidates
+        .into_iter()
         .find(|path| path.is_file())
         .ok_or_else(|| String::from("Nie znalazłem czcionki systemowej do napisu."))?;
     let dir = crate::paths::data_dir().join("captions");

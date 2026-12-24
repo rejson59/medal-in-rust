@@ -498,6 +498,32 @@ jobs:
           test -s /tmp/medal-selftest/selftest.jpg
           ls -l /tmp/medal-selftest/*.gif /tmp/medal-selftest/*.jpg
 
+      - name: Edytor na prawdziwym nagraniu (obraz + dźwięk)
+        shell: bash
+        run: |
+          set -o pipefail
+          ffmpeg -hide_banner -v error -y \
+            -f lavfi -i testsrc2=size=320x180:rate=30 \
+            -f lavfi -i sine=frequency=440:sample_rate=48000 \
+            -t 6 -c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac -shortest \
+            /tmp/medal-selftest/editor.mp4
+          ./target/release/medal trim /tmp/medal-selftest/editor.mp4 --from 1 --to 5 --speed 0.5 2>&1 | tee -a build.log
+          ./target/release/medal trim /tmp/medal-selftest/editor.mp4 --from 2 --to 4 --remove-middle 2>&1 | tee -a build.log
+          ./target/release/medal trim /tmp/medal-selftest/editor.mp4 --from 0 --to 3 --volume 150 --audio-mode game 2>&1 | tee -a build.log
+          ./target/release/medal trim /tmp/medal-selftest/editor.mp4 --from 0 --to 3 --caption "ACE 1v5" 2>&1 | tee -a build.log
+          for f in /tmp/medal-selftest/editor_*predkosc*.mp4 \
+                   /tmp/medal-selftest/editor_*bez-2-4*.mp4 \
+                   /tmp/medal-selftest/editor_*glosnosc-150*.mp4 \
+                   /tmp/medal-selftest/editor_*napis*.mp4; do
+            test -s "$f"
+            ffprobe -v error -show_entries stream=codec_type -of csv=p=0 "$f" | grep -q video
+          done
+          slow=$(ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 /tmp/medal-selftest/editor_*predkosc*.mp4)
+          awk -v d="$slow" 'BEGIN { exit !(d > 7.0 && d < 9.0) }'
+          cut=$(ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 /tmp/medal-selftest/editor_*bez-2-4*.mp4)
+          awk -v d="$cut" 'BEGIN { exit !(d > 3.5 && d < 4.5) }'
+          ls -l /tmp/medal-selftest/editor*.mp4
+
       - name: Podsumowanie selftestu
         if: always()
         shell: bash

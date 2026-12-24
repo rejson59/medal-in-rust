@@ -28,6 +28,18 @@ pub struct Args {
     /// Róg ekranu dla nakładki (`--corner`).
     pub corner: Option<String>,
     pub to: Option<f64>,
+    /// Prędkość wycinka (`--speed`, np. 0.5 / 2).
+    pub speed: Option<f64>,
+    /// Usuń zakres `--from..--to` ze środka klipu (`--remove-middle`).
+    pub remove_middle: bool,
+    /// Głośność dźwięku w procentach (`--volume`).
+    pub volume: Option<u32>,
+    /// Napis w rogu klipu (`--caption`).
+    pub caption: Option<String>,
+    /// Napis u góry zamiast u dołu (`--caption-top`).
+    pub caption_top: bool,
+    /// Wybór ścieżek audio (`--audio-mode`: all/game/mic/mute).
+    pub audio_mode: Option<String>,
     /// Moment klatki okładki (`--at`).
     pub at: Option<f64>,
     /// Szerokość eksportowanego GIF-a (`--width`), domyślnie 480.
@@ -74,6 +86,12 @@ impl Args {
             from: None,
             corner: None,
             to: None,
+            speed: None,
+            remove_middle: false,
+            volume: None,
+            caption: None,
+            caption_top: false,
+            audio_mode: None,
             at: None,
             width: None,
             json: false,
@@ -181,6 +199,18 @@ pub fn parse(argv: &[String]) -> Result<Args, String> {
             "no-cursor" | "hide-cursor" => out.cursor = Some(false),
             "from" => out.from = value_of(inline, argv, &mut idx).and_then(|v| parse_f64(&v)),
             "to" => out.to = value_of(inline, argv, &mut idx).and_then(|v| parse_f64(&v)),
+            "speed" | "predkosc" => {
+                out.speed = value_of(inline, argv, &mut idx).and_then(|v| parse_f64(&v))
+            }
+            "remove-middle" | "usun-srodek" => out.remove_middle = true,
+            "volume" | "glosnosc" => {
+                out.volume = value_of(inline, argv, &mut idx).and_then(|v| parse_u32(&v))
+            }
+            "caption" | "napis" => out.caption = value_of(inline, argv, &mut idx),
+            "caption-top" | "napis-u-gory" => out.caption_top = true,
+            "audio-mode" | "sciezka-audio" => {
+                out.audio_mode = value_of(inline, argv, &mut idx)
+            }
             "at" | "klatka" => out.at = value_of(inline, argv, &mut idx).and_then(|v| parse_f64(&v)),
             "width" | "szerokosc" => {
                 out.width = value_of(inline, argv, &mut idx).and_then(|v| parse_u32(&v))
@@ -230,6 +260,22 @@ mod tests {
 
     fn args(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn parses_editor_flags() {
+        let parsed = parse(&args(&[
+            "trim", "last", "--from", "2", "--to", "4", "--remove-middle", "--volume", "150",
+            "--caption", "ACE 1v5", "--caption-top", "--audio-mode", "mic",
+        ]))
+        .unwrap();
+        assert_eq!(parsed.from, Some(2.0));
+        assert_eq!(parsed.to, Some(4.0));
+        assert!(parsed.remove_middle);
+        assert_eq!(parsed.volume, Some(150));
+        assert_eq!(parsed.caption.as_deref(), Some("ACE 1v5"));
+        assert!(parsed.caption_top);
+        assert_eq!(parsed.audio_mode.as_deref(), Some("mic"));
     }
 
     #[test]
