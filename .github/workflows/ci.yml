@@ -8,6 +8,7 @@ on:
 
 permissions:
   contents: read
+  issues: write
 
 env:
   CARGO_TERM_COLOR: never
@@ -526,6 +527,14 @@ jobs:
           ls -l /tmp/medal-selftest/editor*.mp4
 
 
+
+      - name: DEBUG log do issue
+        if: failure()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh issue comment 1 --body "### DEBUG selftest"$'\n'"\`\`\`"$'\n'"$(tail -n 25 build.log 2>/dev/null || echo brak)"$'\n'"\`\`\`" || true
 
       - name: Podsumowanie selftestu
         if: always()
