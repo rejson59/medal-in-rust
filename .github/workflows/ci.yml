@@ -513,6 +513,8 @@ jobs:
           ./target/release/medal trim /tmp/medal-selftest/editor.mp4 --from 2 --to 4 --remove-middle 2>&1 | tee -a build.log
           ./target/release/medal trim /tmp/medal-selftest/editor.mp4 --from 0 --to 3 --volume 150 --audio-mode game 2>&1 | tee -a build.log
           ./target/release/medal trim /tmp/medal-selftest/editor.mp4 --from 0 --to 3 --caption "ACE 1v5" 2>&1 | tee -a build.log
+          echo "[e2e] pliki wyjsciowe:" >> build.log
+          ls -l /tmp/medal-selftest/editor*.mp4 >> build.log 2>&1
           for f in /tmp/medal-selftest/editor_*predkosc*.mp4 \
                    /tmp/medal-selftest/editor_*bez-2-4*.mp4 \
                    /tmp/medal-selftest/editor_*glosnosc-150*.mp4 \
@@ -520,6 +522,7 @@ jobs:
             test -s "$f"
             ffprobe -v error -show_entries stream=codec_type -of csv=p=0 "$f" | grep -q video
           done
+          echo "[e2e] walidacja" >> build.log
           slow=$(ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 /tmp/medal-selftest/editor_*predkosc*.mp4)
           awk -v d="$slow" 'BEGIN { exit !(d > 7.0 && d < 9.0) }'
           cut=$(ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 /tmp/medal-selftest/editor_*bez-2-4*.mp4)
@@ -534,7 +537,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh issue comment 1 --body "### DEBUG selftest"$'\n'"\`\`\`"$'\n'"$(tail -n 25 build.log 2>/dev/null || echo brak)"$'\n'"\`\`\`" || true
+          gh issue comment 1 --body "### DEBUG selftest"$'\n'"\`\`\`"$'\n'"$(tail -n 35 build.log 2>/dev/null || echo brak)"$'\n'"\`\`\`" || true
 
       - name: Podsumowanie selftestu
         if: always()
