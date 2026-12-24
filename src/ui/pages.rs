@@ -1956,7 +1956,7 @@ impl App {
 
         // Miniatura/klatka podglądu 16:9 po lewej.
         let preview_top = area.top + bar_h + self.px(14);
-        let preview_h = ((area.bottom - preview_top - self.px(220)).max(self.px(150)) as f32 * 0.8) as i32;
+        let preview_h = ((area.bottom - preview_top - self.px(252)).max(self.px(150)) as f32 * 0.8) as i32;
         let preview_w = ((preview_h as f32) * 16.0 / 9.0) as i32;
         let preview_w = preview_w.min(area.width() - self.px(320)).max(self.px(200));
         let preview = Rect::new(area.left, preview_top, area.left + preview_w, preview_top + preview_h);
@@ -2051,7 +2051,7 @@ impl App {
 
         // Edytor: oś czasu z uchwytami (przeciąganie) + akcje pod spodem.
         let trim_top = preview.bottom + self.px(18);
-        let trim = Rect::new(area.left, trim_top, area.right, trim_top + self.px(200));
+        let trim = Rect::new(area.left, trim_top, area.right, trim_top + self.px(232));
         self.card(p, trim);
         p.label(
             self.fonts.body_strong,
@@ -2182,7 +2182,7 @@ impl App {
             None,
         );
 
-        // Opcje eksportu: dokładność cięcia i dźwięk.
+        // Opcje eksportu: dokładność cięcia i głośność.
         let opt_y = trim.top + self.px(126);
         let opt_h = self.px(26);
         let mut ox = trim.left + self.px(16);
@@ -2195,40 +2195,81 @@ impl App {
             Action::ToggleTrimPrecise,
             self.trim_precise,
         );
-        ox += w + self.px(8);
-
-        let mute_label = "Bez dźwięku";
-        let w = p.text_width(self.fonts.small, mute_label) + self.px(24);
-        self.toggle_chip(
-            p,
-            Rect::new(ox, opt_y, ox + w, opt_y + opt_h),
-            mute_label,
-            Action::ToggleTrimMuteAll,
-            self.trim_mute_all,
+        ox += w + self.px(16);
+        p.label(
+            self.fonts.small,
+            "Głośność:",
+            Rect::new(ox, opt_y, ox + self.px(70), opt_y + opt_h),
+            palette.text_soft,
         );
-        ox += w + self.px(8);
-
-        if self.snapshot.engine.audio_separate {
-            let mic_label = "Bez mikrofonu";
-            let w = p.text_width(self.fonts.small, mic_label) + self.px(24);
-            self.toggle_chip(
+        ox += self.px(74);
+        for pct in [50_u32, 100, 150] {
+            let label = format!("{}%", pct);
+            let w = p.text_width(self.fonts.small, &label) + self.px(22);
+            self.button(
                 p,
                 Rect::new(ox, opt_y, ox + w, opt_y + opt_h),
-                mic_label,
-                Action::ToggleTrimMuteMic,
-                self.trim_mute_mic && !self.trim_mute_all,
+                &label,
+                Action::SetTrimVolume(pct),
+                if self.trim_volume == pct {
+                    super::widgets::ButtonKind::Primary
+                } else {
+                    super::widgets::ButtonKind::Ghost
+                },
+                true,
+                None,
             );
-        } else {
+            ox += w + self.px(6);
+        }
+
+        // Dźwięk: wszystkie ścieżki, tylko gra, tylko mikrofon, bez dźwięku.
+        let audio_y = trim.top + self.px(162);
+        let mut ax = trim.left + self.px(16);
+        p.label(
+            self.fonts.small,
+            "Dźwięk:",
+            Rect::new(ax, audio_y, ax + self.px(64), audio_y + opt_h),
+            palette.text_soft,
+        );
+        ax += self.px(68);
+        use crate::share::AudioMode;
+        let mut modes = vec![AudioMode::All, AudioMode::GameOnly];
+        if self.snapshot.engine.audio_separate {
+            modes.push(AudioMode::MicOnly);
+        }
+        modes.push(AudioMode::Mute);
+        for mode in modes {
+            let label = mode.label();
+            let w = p.text_width(self.fonts.small, label) + self.px(22);
+            if ax + w > trim.right - self.px(16) {
+                break;
+            }
+            self.button(
+                p,
+                Rect::new(ax, audio_y, ax + w, audio_y + opt_h),
+                label,
+                Action::SetTrimAudio(mode),
+                if self.trim_audio == mode {
+                    super::widgets::ButtonKind::Primary
+                } else {
+                    super::widgets::ButtonKind::Ghost
+                },
+                true,
+                None,
+            );
+            ax += w + self.px(6);
+        }
+        if !self.snapshot.engine.audio_separate {
             p.label(
                 self.fonts.small,
-                "Aby odcinać sam mikrofon: audio.mix = separate",
-                Rect::new(ox, opt_y, trim.right - self.px(16), opt_y + opt_h),
+                "Tylko mikrofon: audio.mix = separate",
+                Rect::new(ax + self.px(8), audio_y, trim.right - self.px(16), audio_y + opt_h),
                 palette.text_muted,
             );
         }
 
         // Prędkość wycinka i usuwanie zaznaczonego fragmentu.
-        let edit_y = trim.top + self.px(162);
+        let edit_y = trim.top + self.px(198);
         let mut ex = trim.left + self.px(16);
         p.label(
             self.fonts.small,

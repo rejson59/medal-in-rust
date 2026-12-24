@@ -31,8 +31,9 @@ Windows i paczkę z plikami `.sha256` w
   i sprawdzeniem, czy program plik widzi.
 - **Pasek klatek podglądu przy przycinaniu**: 8 zdjęć z klipu na osi czasu,
   więc łatwiej złapać dokładny moment (generowane w tle i cache'owane).
-- **Więcej w edytorze**: „Usuń zaznaczone” (wytnij środek i złącz części)
-  oraz prędkość zapisu wycinka 0,5× / 1× / 2×.
+- **Więcej w edytorze**: „Usuń zaznaczone” (wytnij środek i złącz części),
+  prędkość zapisu wycinka 0,5× / 1× / 2× oraz wybór dźwięku (*Wszystko /
+  Tylko gra / Tylko mikrofon / Bez dźwięku*) i głośności (50 / 100 / 150 %).
 
 ## [1.9.3] — 2026-12-19
 

@@ -474,15 +474,82 @@ pub fn resolve_clip(cfg: &Config, request: &str) -> Result<PathBuf, String> {
     }
 }
 
+/// Które ścieżki dźwięku zostawić w zapisanym klipie.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AudioMode {
+    /// Wszystkie nagrane ścieżki (gra + mikrofon).
+    All,
+    /// Tylko dźwięk gry.
+    GameOnly,
+    /// Tylko mikrofon — wymaga `audio.mix = separate`.
+    MicOnly,
+    /// Bez dźwięku.
+    Mute,
+}
+
+impl Default for AudioMode {
+    fn default() -> Self {
+        AudioMode::All
+    }
+}
+
+impl AudioMode {
+    pub fn label(self) -> &'static str {
+        match self {
+            AudioMode::All => "Wszystko",
+            AudioMode::GameOnly => "Tylko gra",
+            AudioMode::MicOnly => "Tylko mikrofon",
+            AudioMode::Mute => "Bez dźwięku",
+        }
+    }
+}
+
 /// Opcje eksportu wycinka (używane przez okno aplikacji).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TrimOptions {
     /// Dokładne cięcie co do klatki (re-kodowanie wideo) zamiast `-c copy`.
     pub precise: bool,
-    /// Usuwa cały dźwięk z wyciętego klipu.
-    pub mute_audio: bool,
-    /// Usuwa drugą ścieżkę audio (mikrofon) — wymaga `audio.mix = separate`.
-    pub mute_mic: bool,
+    /// Które ścieżki audio zostawić.
+    pub audio: AudioMode,
+    /// Głośność w procentach (100 = bez zmian, 50 / 100 / 150 w oknie).
+    pub volume_pct: u32,
+}
+
+impl Default for TrimOptions {
+    fn default() -> Self {
+        TrimOptions {
+            precise: false,
+            audio: AudioMode::All,
+            volume_pct: 100,
+        }
+    }
+}
+
+fn volume_filter(opts: &TrimOptions) -> Option<String> {
+    if opts.audio == AudioMode::Mute || opts.volume_pct == 100 {
+        None
+    } else {
+        Some(format!("volume={:.2}", opts.volume_pct as f32 / 100.0))
+    }
+}
+
+fn audio_suffix(opts: &TrimOptions) -> &'static str {
+    match opts.audio {
+        AudioMode::All => "",
+        AudioMode::GameOnly => "-tylko-gra",
+        AudioMode::MicOnly => "-tylko-mikrofon",
+        AudioMode::Mute => "-bez-dzwieku",
+    }
+}
+
+fn append_export_suffix(suffix: &mut String, opts: &TrimOptions) {
+    if opts.precise {
+        suffix.push_str("-dokladny");
+    }
+    suffix.push_str(audio_suffix(opts));
+    if opts.volume_pct != 100 && opts.audio != AudioMode::Mute {
+        suffix.push_str(&format!("-glosnosc-{}", opts.volume_pct));
+    }
 }
 
 /// Wybiera najszybszy dostępny koder H.264 do dokładnego cięcia (GPU przed CPU).
@@ -551,23 +618,25 @@ pub fn trim_args(
         args.push("-t".into());
         args.push(format!("{:.3}", duration));
     }
-    if opts.mute_audio {
-        args.extend(["-map", "0:v:0", "-an"].into_iter().map(String::from));
-    } else {
-        // Przy osobnych ścieżkach pierwsza to gra, druga to mikrofon.
-        if opts.mute_mic {
-            args.extend(["-map", "0:v:0", "-map", "0:a:0"].into_iter().map(String::from));
-        } else {
-            args.extend(["-map", "0"].into_iter().map(String::from));
-        }
-        if opts.precise {
-            args.extend(video_args.iter().cloned());
-            args.extend(["-c:a", "copy"].into_iter().map(String::from));
-        }
+    // Przy osobnych ścieżkach pierwsza to gra, druga to mikrofon.
+    match opts.audio {
+        AudioMode::Mute => args.extend(["-map", "0:v:0", "-an"].into_iter().map(String::from)),
+        AudioMode::GameOnly => args.extend(["-map", "0:v:0", "-map", "0:a:0"].into_iter().map(String::from)),
+        AudioMode::MicOnly => args.extend(["-map", "0:v:0", "-map", "0:a:1"].into_iter().map(String::from)),
+        AudioMode::All => args.extend(["-map", "0"].into_iter().map(String::from)),
     }
     // Bez jawnego `-c` FFmpeg re-kodowałby domyślnym koderem — szybki tryb musi kopiować.
     if !opts.precise {
         args.extend(["-c", "copy"].into_iter().map(String::from));
+    } else {
+        args.extend(video_args.iter().cloned());
+        if opts.audio != AudioMode::Mute {
+            args.extend(["-c:a", "copy"].into_iter().map(String::from));
+        }
+    }
+    if let Some(volume) = volume_filter(&opts) {
+        // Filtr audio wymaga re-kodowania dźwięku; wideo nadal może być kopiowane.
+        args.extend(["-af", &volume, "-c:a", "aac", "-b:a", "160k"].into_iter().map(String::from));
     }
     args.extend(["-movflags", "+faststart"].into_iter().map(String::from));
     args
@@ -620,14 +689,7 @@ pub fn trim_with_options(
             None => format!("trim-od-{:.0}", from),
         },
     };
-    if opts.precise {
-        suffix.push_str("-dokladny");
-    }
-    if opts.mute_audio {
-        suffix.push_str("-bez-dzwieku");
-    } else if opts.mute_mic {
-        suffix.push_str("-bez-mikrofonu");
-    }
+    append_export_suffix(&mut suffix, &opts);
     let out = fsutil::unique_path(
         source.parent().unwrap_or_else(|| Path::new(".")),
         &format!("{}_{}", stem, suffix),
@@ -663,27 +725,50 @@ pub fn edit_args(
     opts: &TrimOptions,
     video_args: &[String],
     source: &Path,
+    audio_separate: bool,
 ) -> Vec<String> {
     let mut args: Vec<String> = ["-hide_banner", "-v", "error", "-y", "-nostdin"]
         .into_iter()
         .map(String::from)
         .collect();
-    let audio_idx = if opts.mute_mic { 1 } else { 0 };
-    let (vf, af) = if remove {
+    let audio_input = match opts.audio {
+        AudioMode::Mute => None,
+        AudioMode::GameOnly => Some(String::from("[0:a:0]")),
+        AudioMode::MicOnly => Some(String::from("[0:a:1]")),
+        AudioMode::All if audio_separate => {
+            Some(String::from("[0:a:0][0:a:1]amix=inputs=2:duration=first:normalize=0"))
+        }
+        AudioMode::All => Some(String::from("[0:a:0]")),
+    };
+    let vf = if remove {
         let lo = from.min(to);
         let hi = from.max(to);
-        let selection = format!("not(between(t\\,{:.3}\\,{:.3}))", lo, hi);
-        (
-            format!("[0:v]{},setpts=N/FRAME_RATE/TB[v]", selection),
-            format!("[0:a:{}]{},asetpts=N/SR/TB[a]", audio_idx, selection),
+        format!(
+            "[0:v]not(between(t\\,{:.3}\\,{:.3})),setpts=N/FRAME_RATE/TB[v]",
+            lo, hi
         )
     } else {
-        let factor = speed.abs().max(0.25);
-        (
-            format!("[0:v]setpts=PTS/{:.3}[v]", factor),
-            format!("[0:a:{}]atempo={:.3}[a]", audio_idx, factor),
-        )
+        format!("[0:v]setpts=PTS/{:.3}[v]", speed.abs().max(0.25))
     };
+    let mut graph = vf;
+    if let Some(input) = audio_input {
+        let step = if remove {
+            let lo = from.min(to);
+            let hi = from.max(to);
+            format!("not(between(t\\,{:.3}\\,{:.3})),asetpts=N/SR/TB", lo, hi)
+        } else {
+            format!("atempo={:.3}", speed.abs().max(0.25))
+        };
+        graph.push(';');
+        graph.push_str(&input);
+        graph.push(',');
+        graph.push_str(&step);
+        if let Some(volume) = volume_filter(opts) {
+            graph.push(',');
+            graph.push_str(&volume);
+        }
+        graph.push_str("[a]");
+    }
     if !remove && from > 0.0 {
         args.push("-ss".into());
         args.push(format!("{:.3}", from));
@@ -694,15 +779,10 @@ pub fn edit_args(
         args.push("-t".into());
         args.push(format!("{:.3}", to - from));
     }
-    let mut graph = vf;
-    if !opts.mute_audio {
-        graph.push(';');
-        graph.push_str(&af);
-    }
     args.push("-filter_complex".into());
     args.push(graph);
     args.extend(["-map", "[v]"].into_iter().map(String::from));
-    if opts.mute_audio {
+    if opts.audio == AudioMode::Mute {
         args.push("-an".into());
     } else {
         args.extend(
@@ -745,6 +825,10 @@ pub fn edit_clip(
     if remove && to <= from + 0.2 {
         return Err(String::from("Wybrany fragment do usunięcia jest zbyt krótki."));
     }
+    let opts = TrimOptions {
+        precise: true,
+        ..*opts
+    };
     let stem = source
         .file_stem()
         .map(|stem| stem.to_string_lossy().to_string())
@@ -754,12 +838,7 @@ pub fn edit_clip(
         None if remove => format!("bez-{:.0}-{:.0}", from, to),
         None => format!("predkosc-{:.2}x-{:.0}-{:.0}", speed, from, to).replace('.', "_"),
     };
-    suffix.push_str("-dokladny");
-    if opts.mute_audio {
-        suffix.push_str("-bez-dzwieku");
-    } else if opts.mute_mic {
-        suffix.push_str("-bez-mikrofonu");
-    }
+    append_export_suffix(&mut suffix, &opts);
     let out = fsutil::unique_path(
         source.parent().unwrap_or_else(|| Path::new(".")),
         &format!("{}_{}", stem, suffix),
@@ -767,7 +846,16 @@ pub fn edit_clip(
     );
     let video_args = encoder_args(precise_encoder(ff, cfg), cfg.quality);
     let mut command = Command::new(&ff.path);
-    command.args(edit_args(from, to, speed, remove, opts, &video_args, source));
+    command.args(edit_args(
+        from,
+        to,
+        speed,
+        remove,
+        opts,
+        &video_args,
+        source,
+        cfg.audio_separate,
+    ));
     command.arg(&out);
     let output = command
         .output()
@@ -1091,6 +1179,7 @@ mod tests {
             &TrimOptions::default(),
             &video,
             Path::new("in.mp4"),
+            false,
         );
         assert!(cut.windows(2).any(|w| w[0] == "-i" && w[1] == "in.mp4"));
         assert!(!cut.contains(&String::from("-ss")));
@@ -1109,9 +1198,10 @@ mod tests {
             6.0,
             0.5,
             false,
-            &TrimOptions { mute_audio: true, ..TrimOptions::default() },
+            &TrimOptions { audio: AudioMode::Mute, ..TrimOptions::default() },
             &video,
             Path::new("in.mp4"),
+            false,
         );
         assert!(slow.windows(2).any(|w| w[0] == "-ss" && w[1] == "1.000"));
         assert!(slow.windows(2).any(|w| w[0] == "-t" && w[1] == "5.000"));
@@ -1159,8 +1249,8 @@ mod tests {
             Some(4.0),
             &TrimOptions {
                 precise: true,
-                mute_audio: false,
-                mute_mic: true,
+                audio: AudioMode::GameOnly,
+                ..TrimOptions::default()
             },
             &video,
             Path::new("in.mp4"),
@@ -1174,7 +1264,7 @@ mod tests {
             0.0,
             None,
             &TrimOptions {
-                mute_audio: true,
+                audio: AudioMode::Mute,
                 ..TrimOptions::default()
             },
             &[],
@@ -1183,5 +1273,52 @@ mod tests {
         assert!(muted.contains(&String::from("-an")));
         assert!(muted.windows(2).any(|w| w[0] == "-c" && w[1] == "copy"));
         assert!(!muted.contains(&String::from("-ss")));
+    }
+
+    #[test]
+    fn audio_modes_and_volume() {
+        let only_mic = trim_args(
+            0.0,
+            None,
+            &TrimOptions {
+                audio: AudioMode::MicOnly,
+                ..TrimOptions::default()
+            },
+            &[],
+            Path::new("in.mp4"),
+        );
+        assert!(only_mic.windows(2).any(|w| w[0] == "-map" && w[1] == "0:a:1"));
+
+        let loud = trim_args(
+            0.0,
+            None,
+            &TrimOptions {
+                volume_pct: 150,
+                ..TrimOptions::default()
+            },
+            &[],
+            Path::new("in.mp4"),
+        );
+        assert!(loud.windows(2).any(|w| w[0] == "-af" && w[1] == "volume=1.50"));
+        assert!(loud.windows(2).any(|w| w[0] == "-c:a" && w[1] == "aac"));
+        assert!(loud.windows(2).any(|w| w[0] == "-c" && w[1] == "copy"));
+
+        let sep = edit_args(
+            0.0,
+            0.0,
+            2.0,
+            false,
+            &TrimOptions::default(),
+            &[],
+            Path::new("in.mp4"),
+            true,
+        );
+        let graph = sep
+            .windows(2)
+            .find(|w| w[0] == "-filter_complex")
+            .map(|w| w[1].as_str())
+            .unwrap();
+        assert!(graph.contains("amix=inputs=2"));
+        assert!(graph.contains("atempo=2.000"));
     }
 }

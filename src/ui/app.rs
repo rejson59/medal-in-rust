@@ -198,10 +198,10 @@ pub enum Action {
     SetTrimSpeed(f64),
     /// Dokładne cięcie co do klatki vs szybkie kopiowanie strumieni.
     ToggleTrimPrecise,
-    /// Eksport wycinka bez dźwięku.
-    ToggleTrimMuteAll,
-    /// Eksport wycinka bez mikrofonu (druga ścieżka audio).
-    ToggleTrimMuteMic,
+    /// Które ścieżki dźwięku zostawić w zapisanym wycinku.
+    SetTrimAudio(crate::share::AudioMode),
+    /// Głośność zapisywanego wycinka (50 / 100 / 150 %).
+    SetTrimVolume(u32),
     /// Uchwyt początku wycinka na timeline (przeciąganie).
     TrimHandleStart,
     /// Uchwyt końca wycinka na timeline (przeciąganie).
@@ -527,10 +527,10 @@ pub struct App {
     pub trim_speed: f64,
     /// Dokładne cięcie (re-kodowanie) zamiast szybkiego `-c copy`.
     pub trim_precise: bool,
-    /// Eksport bez dźwięku.
-    pub trim_mute_all: bool,
-    /// Eksport bez drugiej ścieżki audio (mikrofonu).
-    pub trim_mute_mic: bool,
+    /// Które ścieżki dźwięku zostawić w wycinku.
+    pub trim_audio: crate::share::AudioMode,
+    /// Głośność wycinka w procentach (100 = bez zmian).
+    pub trim_volume: u32,
     /// Filtr biblioteki (wpisany w polu szukania).
     pub search: String,
     /// Aktywnie edytowane pole tekstowe (jeśli jakieś).
@@ -657,8 +657,8 @@ impl App {
             trim_to: 15.0,
             trim_speed: 1.0,
             trim_precise: true,
-            trim_mute_all: false,
-            trim_mute_mic: false,
+            trim_audio: crate::share::AudioMode::All,
+            trim_volume: 100,
             search: String::new(),
             editing: None,
             album: None,
@@ -1166,6 +1166,8 @@ impl App {
                     self.page = Page::Clip;
                     self.scroll = 0.0;
                     self.trim_speed = 1.0;
+                    self.trim_audio = crate::share::AudioMode::All;
+                    self.trim_volume = 100;
                     let clip = &self.snapshot.clips[index];
                     task::storyboard_clip(&self.bus, clip.path.clone(), clip.seconds);
                     self.invalidate();
@@ -1199,8 +1201,8 @@ impl App {
                     } else {
                         let opts = crate::share::TrimOptions {
                             precise: self.trim_precise,
-                            mute_audio: self.trim_mute_all,
-                            mute_mic: self.trim_mute_mic && !self.trim_mute_all,
+                            audio: self.trim_audio,
+                            volume_pct: self.trim_volume,
                         };
                         let speed = self.trim_speed;
                         let mode = if (speed - 1.0).abs() > 0.01 {
@@ -1229,8 +1231,8 @@ impl App {
                     } else {
                         let opts = crate::share::TrimOptions {
                             precise: true,
-                            mute_audio: self.trim_mute_all,
-                            mute_mic: self.trim_mute_mic && !self.trim_mute_all,
+                            audio: self.trim_audio,
+                            volume_pct: self.trim_volume,
                         };
                         task::trim_clip(
                             &self.bus, path, clip.seconds, from, to, String::new(), opts, 1.0, true,
@@ -1249,11 +1251,13 @@ impl App {
             Action::ToggleTrimPrecise => {
                 self.trim_precise = !self.trim_precise;
             }
-            Action::ToggleTrimMuteAll => {
-                self.trim_mute_all = !self.trim_mute_all;
+            Action::SetTrimAudio(mode) => {
+                self.trim_audio = mode;
+                self.invalidate();
             }
-            Action::ToggleTrimMuteMic => {
-                self.trim_mute_mic = !self.trim_mute_mic;
+            Action::SetTrimVolume(pct) => {
+                self.trim_volume = pct;
+                self.invalidate();
             }
             Action::TrimHandleStart => {
                 self.dragging_trim = Some(TrimHandle::Start);
@@ -2233,6 +2237,8 @@ impl App {
         self.trim_from = 0.0;
         self.trim_to = clips[target as usize].seconds;
         self.trim_speed = 1.0;
+        self.trim_audio = crate::share::AudioMode::All;
+        self.trim_volume = 100;
         let clip = &clips[target as usize];
         task::storyboard_clip(&self.bus, clip.path.clone(), clip.seconds);
         self.invalidate();
