@@ -505,7 +505,7 @@ impl AudioMode {
 }
 
 /// Opcje eksportu wycinka (używane przez okno aplikacji).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TrimOptions {
     /// Dokładne cięcie co do klatki (re-kodowanie wideo) zamiast `-c copy`.
     pub precise: bool,
@@ -907,7 +907,7 @@ pub fn edit_clip(
     }
     let opts = TrimOptions {
         precise: true,
-        ..*opts
+        ..opts.clone()
     };
     let caption = caption_filter(&opts.caption, opts.caption_top, source)?;
     let stem = source
