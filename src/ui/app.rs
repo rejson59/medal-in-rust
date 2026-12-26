@@ -811,7 +811,7 @@ impl App {
 
         // Ikona w zasobniku: dodawana od razu, żeby program działał w tle.
         let icon = win32::app_icon(16);
-        if !self.tray.add(hwnd, "medal — bufor powtórki", icon) {
+        if !self.tray.add(hwnd, "Kliper — bufor powtórki", icon) {
             crate::logging::log_warn("ui", "nie udało się dodać ikony do zasobnika");
         }
 
@@ -912,7 +912,7 @@ impl App {
         if self.settings.close_to_tray && !self.quitting {
             self.hide_to_tray();
             self.set_toast(
-                "medal działa w tle — ikona w zasobniku obok zegara.",
+                "Kliper działa w tle — ikona w zasobniku obok zegara.",
                 ToastKind::Info,
             );
         } else {
@@ -3339,7 +3339,7 @@ pub fn run(options: Options) -> i32 {
         let bus = Bus::new();
         let app = Box::new(App::new(Arc::clone(&bus), &options));
         let raw = Box::into_raw(app);
-        let title = win32::wide("medal");
+        let title = win32::wide("Kliper");
         let style = win32::WS_POPUP
             | win32::WS_THICKFRAME
             | win32::WS_MINIMIZEBOX

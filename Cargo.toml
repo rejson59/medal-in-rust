@@ -3,9 +3,9 @@ name = "medal"
 version = "1.9.3"
 edition = "2021"
 rust-version = "1.66"
-description = "Medal-style game clipper rewritten in Rust: GPU replay buffer, zero-copy packet ring, instant clips"
+description = "Kliper — natywny kliper gier w Rust: bufor powtórki GPU, pierścień pakietów, natychmiastowe klipy"
 license = "MIT"
-authors = ["medal-in-rust contributors"]
+authors = ["Kliper contributors"]
 readme = "README.md"
 
 [[bin]]

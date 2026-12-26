@@ -1,8 +1,8 @@
-# medal-in-rust
+# Kliper
 
 **Klipy z gier w Rust — bufor powtórki, który nie zabiera klatek ani jakości.**
 
-Odpowiednik medal.tv / ShadowPlay napisany od zera w Rust: GPU przechwytuje i koduje obraz,
+Kliper — własny kliper gier napisany od zera w Rust (nie jest klientem medal.tv): GPU przechwytuje i koduje obraz,
 program trzyma w RAM **tylko skompresowane pakiety** ostatnich N sekund, a klawisz `F8`
 natychmiast składa z nich gotowy plik MP4 — bez ponownego kodowania i bez zatrzymywania gry.
 

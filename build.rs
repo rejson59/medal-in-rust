@@ -157,7 +157,7 @@ fn manifest(version: &str) -> String {
     format!(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
-  <assemblyIdentity type="win32" name="medal.desktop" version="{version}.0" processorArchitecture="*"/>
+  <assemblyIdentity type="win32" name="kliper.desktop" version="{version}.0" processorArchitecture="*"/>
   <description>medal — klipy z gier</description>
   <dependency>
     <dependentAssembly>
@@ -212,13 +212,13 @@ fn version_info(version: &str) -> Vec<u8> {
     }
 
     let strings: Vec<(&str, String)> = vec![
-        ("CompanyName", String::from("medal-in-rust")),
-        ("FileDescription", String::from("medal — klipy z gier")),
+        ("CompanyName", String::from("Kliper")),
+        ("FileDescription", String::from("Kliper — klipy z gier")),
         ("FileVersion", file_version.clone()),
-        ("InternalName", String::from("medal")),
+        ("InternalName", String::from("Kliper")),
         ("LegalCopyright", String::from("MIT License")),
         ("OriginalFilename", String::from("medal-desktop.exe")),
-        ("ProductName", String::from("medal")),
+        ("ProductName", String::from("Kliper")),
         ("ProductVersion", version.to_string()),
     ];
     let mut table_children = Vec::new();

@@ -49,10 +49,10 @@ impl App {
             logo.right + self.px(200),
             bar.bottom,
         );
-        p.label(self.fonts.body_strong, "medal", title_rect, palette.text);
+        p.label(self.fonts.body_strong, "Kliper", title_rect, palette.text);
         let version = format!("v{}", crate::update::CURRENT_VERSION);
         let version_rect = Rect::new(
-            title_rect.left + p.text_width(self.fonts.body_strong, "medal") + self.px(8),
+            title_rect.left + p.text_width(self.fonts.body_strong, "Kliper") + self.px(8),
             bar.top,
             bar.right - self.px(160),
             bar.bottom,
@@ -2665,9 +2665,9 @@ impl App {
             palette.text,
         );
         let presets: [(&str, &str, &str); 5] = [
-            ("medal", "Medal", "Stały bitrate · zalecany"),
+            ("medal", "Kliper", "Stały bitrate · zalecany"),
             ("medium", "Medium", "Słaba jakość · małe pliki"),
-            ("high", "High", "Jak Medal · ostrzejsze"),
+            ("high", "High", "Jak Kliper · ostrzejsze"),
             ("very_high", "Very High", "Wysoka jakość"),
             ("ultra", "Ultra", "Największa jakość"),
         ];
@@ -2831,7 +2831,7 @@ impl App {
             ),
             (
                 "Zamykaj do zasobnika",
-                "Krzyżyk ukrywa medal w zasobniku — bufor dalej działa w tle.",
+                "Krzyżyk ukrywa Kliper w zasobniku — bufor dalej działa w tle.",
                 self.settings.close_to_tray,
                 Action::ToggleCloseToTray,
             ),
@@ -2914,7 +2914,7 @@ impl App {
         );
         p.label(
             self.fonts.title,
-            &format!("medal-desktop {}", crate::update::CURRENT_VERSION),
+            &format!("Kliper {}", crate::update::CURRENT_VERSION),
             Rect::new(card.left + self.px(18), card.top + self.px(32), card.right - self.px(200), card.top + self.px(60)),
             palette.text,
         );

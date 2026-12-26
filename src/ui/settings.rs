@@ -243,7 +243,7 @@ impl Settings {
             std::fs::create_dir_all(dir)
                 .map_err(|error| format!("Nie można utworzyć {}: {error}", dir.display()))?;
         }
-        let mut text = String::from("# medal-desktop — ustawienia (edytuj przy zamkniętej aplikacji)\n\n");
+        let mut text = String::from("# Kliper — ustawienia (edytuj przy zamkniętej aplikacji)\n\n");
         text.push_str("[window]\n");
         text.push_str(&format!("x = {}\n", self.window.x));
         text.push_str(&format!("y = {}\n", self.window.y));
@@ -305,7 +305,9 @@ mod tests {
     #[test]
     fn default_settings_round_trip_fields() {
         let settings = Settings::default();
-        assert_eq!(settings.theme, Mode::System);
+        assert_eq!(settings.theme, Mode::Dark);
+        assert!(!settings.minimize_to_tray);
+        assert_eq!(settings.ui_version, 2);
         assert!(settings.close_to_tray);
         assert_eq!(settings.selected_page, "home");
         assert_eq!(settings.update_source, crate::update::DEFAULT_SOURCE);

@@ -434,7 +434,7 @@ pub fn start_engine(bus: &Arc<Bus>) {
         }
         let Some(cli) = paths::cli_exe() else {
             bus.post(Event::Control(Err(
-                "Nie znaleziono medal.exe obok aplikacji — bufor nie wystartuje. Zainstaluj ponownie."
+                "Nie znaleziono silnika (medal.exe) obok aplikacji — bufor nie wystartuje. Zainstaluj ponownie."
                     .to_string(),
             )));
             return;

@@ -18,10 +18,10 @@
 
 Unicode true
 
-!define APP_NAME "medal"
+!define APP_NAME "Kliper"
 !define APP_EXE "medal-desktop.exe"
 !define CLI_EXE "medal.exe"
-!define APP_PUBLISHER "medal-in-rust contributors"
+!define APP_PUBLISHER "Kliper contributors"
 !define APP_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\medal"
 
 !ifndef APP_VERSION
@@ -48,7 +48,7 @@ ShowUninstDetails show
 !define MUI_UNICON "..\assets\medal.ico"
 !define MUI_ABORTWARNING
 !define MUI_FINISHPAGE_RUN "$INSTDIR\${APP_EXE}"
-!define MUI_FINISHPAGE_RUN_TEXT "Uruchom medal"
+!define MUI_FINISHPAGE_RUN_TEXT "Uruchom Kliper"
 
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_DIRECTORY
@@ -70,7 +70,7 @@ Function .onInit
   ${EndIf}
 FunctionEnd
 
-Section "medal (wymagane)" SecMain
+Section "Kliper (wymagane)" SecMain
   SectionIn RO
   SetOutPath "$INSTDIR"
   SetOverwrite on
@@ -82,12 +82,12 @@ Section "medal (wymagane)" SecMain
   File "..\assets\medal.ico"
 
   ; Ikona i nazwa skrótu pochodzą z pliku .exe (zasoby wbudowane przez build.rs).
-  CreateDirectory "$SMPROGRAMS\medal"
-  CreateShortcut "$SMPROGRAMS\medal\medal.lnk" "$INSTDIR\${APP_EXE}" "" \
+  CreateDirectory "$SMPROGRAMS\Kliper"
+  CreateShortcut "$SMPROGRAMS\Kliper\Kliper.lnk" "$INSTDIR\${APP_EXE}" "" \
     "$INSTDIR\${APP_EXE}" 0 SW_SHOWNORMAL "" "Klipy z gier — bufor powtórki"
-  CreateShortcut "$SMPROGRAMS\medal\medal (cicho w tle).lnk" "$INSTDIR\${APP_EXE}" \
+  CreateShortcut "$SMPROGRAMS\Kliper\Kliper (cicho w tle).lnk" "$INSTDIR\${APP_EXE}" \
     "--start-hidden" "$INSTDIR\${APP_EXE}" 0 SW_SHOWNORMAL "" "Start bez okna, ikona w zasobniku"
-  CreateShortcut "$SMPROGRAMS\medal\Odinstaluj medal.lnk" "$INSTDIR\uninstall.exe"
+  CreateShortcut "$SMPROGRAMS\Kliper\Odinstaluj Kliper.lnk" "$INSTDIR\uninstall.exe"
 
   WriteUninstaller "$INSTDIR\uninstall.exe"
 
@@ -114,15 +114,15 @@ Section "medal (wymagane)" SecMain
 SectionEnd
 
 Section "Skrót na pulpicie" SecDesktop
-  CreateShortcut "$DESKTOP\medal.lnk" "$INSTDIR\${APP_EXE}" "" "$INSTDIR\${APP_EXE}" 0 \
+  CreateShortcut "$DESKTOP\Kliper.lnk" "$INSTDIR\${APP_EXE}" "" "$INSTDIR\${APP_EXE}" 0 \
     SW_SHOWNORMAL "" "Klipy z gier — bufor powtórki"
 SectionEnd
 
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
   !insertmacro MUI_DESCRIPTION_TEXT ${SecMain} \
-    "Program medal (okno, zasobnik, aktualizacje) oraz narzędzie medal w terminalu."
+    "Program Kliper (okno, zasobnik, aktualizacje) oraz narzędzie w terminalu."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecDesktop} \
-    "Skrót „medal” na pulpicie z ikoną aplikacji."
+    "Skrót „Kliper” na pulpicie z ikoną aplikacji."
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 
 Section "Uninstall"
@@ -137,11 +137,11 @@ Section "Uninstall"
   Delete "$INSTDIR\config.example.toml"
   Delete "$INSTDIR\uninstall.exe"
 
-  Delete "$SMPROGRAMS\medal\medal.lnk"
-  Delete "$SMPROGRAMS\medal\medal (cicho w tle).lnk"
-  Delete "$SMPROGRAMS\medal\Odinstaluj medal.lnk"
-  RMDir "$SMPROGRAMS\medal"
-  Delete "$DESKTOP\medal.lnk"
+  Delete "$SMPROGRAMS\Kliper\Kliper.lnk"
+  Delete "$SMPROGRAMS\Kliper\Kliper (cicho w tle).lnk"
+  Delete "$SMPROGRAMS\Kliper\Odinstaluj Kliper.lnk"
+  RMDir "$SMPROGRAMS\Kliper"
+  Delete "$DESKTOP\Kliper.lnk"
 
   DeleteRegKey HKCU "${APP_KEY}"
   DeleteRegKey HKCU "Software\medal"
