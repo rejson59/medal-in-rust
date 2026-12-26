@@ -6,6 +6,15 @@ Windows i paczkę z plikami `.sha256` w
 
 ## [Niepublikowane]
 
+- **Własna nazwa: Kliper** — limonkowy motyw domyślny (niezależny od systemu),
+  własny tytuł okna, zasoby `.exe`, skróty i strona. Pliki i polecenia
+  (`medal.toml`, `medal.exe`) zostają bez zmian, więc klipy i ustawienia są
+  bezpieczne.
+- **Zwykła minimalizacja i pełny ekran z paskiem zadań** — „Minimalizuj”
+  zostawia przycisk na pasku zadań, a maksymalizacja nie zasłania paska.
+- **Naprawiony scroll** w bibliotece i dzienniku (ograniczony zakres, krok
+  dopasowany do DPI).
+
 - **Naprawa kompilacji i testów** po wprowadzeniu żywego overlayu stanów bufora.
 - **Weryfikacja SHA-256 aktualizacji** przed uruchomieniem instalatora oraz blokada
   przekierowań HTTPS → HTTP; bezpieczniejsza podmiana pobieranego FFmpeg.
