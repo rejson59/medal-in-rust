@@ -8,7 +8,6 @@ on:
 
 permissions:
   contents: read
-  issues: write
 
 env:
   CARGO_TERM_COLOR: never
@@ -63,13 +62,6 @@ jobs:
           done
 
 
-      - name: DEBUG log do issue
-        if: failure()
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          gh issue comment 1 --body "### DEBUG build ${{ matrix.os }}"$'\n'"\`\`\`"$'\n'"$(tail -n 60 build.log 2>/dev/null || echo brak)"$'\n'"\`\`\`" || true
 
       - uses: actions/upload-artifact@v4
         if: failure()

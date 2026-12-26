@@ -1247,7 +1247,7 @@ impl App {
                     self.update = UpdateUi::Downloading {
                         done: 0,
                         total: release.size,
-                        release: Box::new(release.clone()),
+                        release: release.clone(),
                     };
                     task::download_update(&self.bus, *release);
                     self.invalidate();
@@ -2182,13 +2182,13 @@ impl App {
                     self.update = UpdateUi::Downloading {
                         done: 0,
                         total: release.size,
-                        release: release.clone(),
+                        release: Box::new(release.clone()),
                     };
                     self.set_toast(
                         format!("Pobieram Kliper {}…", release.version),
                         ToastKind::Info,
                     );
-                    task::download_update(&self.bus, *release);
+                    task::download_update(&self.bus, release);
                 } else {
                     self.set_toast(
                         format!("Dostępna nowa wersja: {}.", release.version),
