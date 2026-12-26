@@ -96,26 +96,26 @@ jobs:
           tag="${{ github.event.inputs.tag }}"
           if [ -z "$tag" ]; then tag="${GITHUB_REF_NAME}"; fi
           cat > notes.md <<EOF
-          ## Co nowego w $tag
+          ## Kliper $tag
 
-          **Szybszy system aktualizacji — sprawdzanie plików z repo**
-
-          - Aktualizacje sprawdzane bezpośrednio z repo: aplikacja odbiera plik
-            \`update.json\` na głównej gałąży zamiast endpointu \`releases/latest\`.
-            Nowa wersja jest widoczna za moment, bez czekania na publikację
-            release'a.
-          - Manifest \`update.json\` w repo z wersją, adresem pobierania i
-            notatkami; workflow CI automatycznie odświeża go przy zmianie wersji.
-          - Workflow release uproszczony do Windows — publikacja nie blokuje się
-            na kolejkę macOS.
+          - **Własna nazwa Kliper** i domyślny ciemny, limonkowy wygląd.
+            Pliki i polecenia (\`medal.toml\`, \`medal.exe\`) bez zmian — klipy
+            i ustawienia zostają.
+          - **Zwykła minimalizacja** do paska zadań i **maksymalizacja bez
+            zasłaniania paska zadań**, naprawiony scroll w bibliotece i logu.
+          - **Odtwarzanie klipu w oknie** (Odtwórz / Pauza, pasek postępu,
+            Zapętl, Spacja), **szybkie Zapisz 15 / 30 / 60 s** na Start,
+            przeciąganie uchwytów myszą, podpis na klipie, skróty klawiszowe.
+          - **Cicha aktualizacja z \`main\`**: po scaleniu na główną gałąź
+            aplikacja sama pobiera nowy \`medal-desktop.exe\` i \`medal.exe\`
+            z repo, sprawdza SHA-256 i podmienia pliki bez instalatora.
 
           ## Instalacja (Windows, okno + zasobnik)
           1. Pobierz i uruchom \`medal-desktop-setup.exe\` — instalator bez UAC
-             tworzy skrót w menu Start, opcjonalny skrót na pulpicie i
-             deinstalator.
+             tworzy skrót „Kliper” w menu Start, opcjonalny skrót na pulpicie
+             i deinstalator.
           2. W oknie: **Start → Uruchom bufor**, w grze \`F8\` zapisuje klip.
-          3. Aktualizacje: zakładka **Aktualizacje** albo
-             \`medal-desktop.exe --update-check\`.
+          3. Kolejne aktualizacje pobierają się same — bez instalatora.
           EOF
           cat notes.md
 
@@ -129,5 +129,5 @@ jobs:
           if (gh release view $tag *> $null) {
             gh release upload $tag medal-desktop-setup.exe medal-desktop-setup.exe.sha256 medal-windows-x86_64.zip medal-windows-x86_64.zip.sha256 --clobber
           } else {
-            gh release create $tag --title "medal $tag" --notes-file notes.md medal-desktop-setup.exe medal-desktop-setup.exe.sha256 medal-windows-x86_64.zip medal-windows-x86_64.zip.sha256
+            gh release create $tag --title "Kliper $tag" --notes-file notes.md medal-desktop-setup.exe medal-desktop-setup.exe.sha256 medal-windows-x86_64.zip medal-windows-x86_64.zip.sha256
           }
