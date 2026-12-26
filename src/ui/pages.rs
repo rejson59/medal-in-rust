@@ -2027,26 +2027,111 @@ impl App {
             right -= width + self.px(8);
         }
 
-        // Miniatura/klatka podglądu 16:9 po lewej.
+        // Podgląd 16:9 po lewej: klatka odtwarzania albo miniatura klipu.
         let preview_top = area.top + bar_h + self.px(14);
-        let preview_h = ((area.bottom - preview_top - self.px(288)).max(self.px(150)) as f32 * 0.8) as i32;
+        let preview_h = ((area.bottom - preview_top - self.px(322)).max(self.px(150)) as f32 * 0.8) as i32;
         let preview_w = ((preview_h as f32) * 16.0 / 9.0) as i32;
         let preview_w = preview_w.min(area.width() - self.px(320)).max(self.px(200));
         let preview = Rect::new(area.left, preview_top, area.left + preview_w, preview_top + preview_h);
         p.round_fill(preview, self.px(12), palette.surface_alt);
-        if let Some(image) = self.thumbnails.get(&clip.path.with_extension("jpg")) {
-            super::image::draw_cover(p.hdc, image, preview);
-        } else {
-            p.play_triangle(
-                Rect::new(
-                    preview.left + preview.width() / 2 - self.px(16),
-                    preview.top + preview.height() / 2 - self.px(20),
-                    preview.left + preview.width() / 2 + self.px(20),
-                    preview.top + preview.height() / 2 + self.px(20),
-                ),
-                palette.text_muted,
-            );
+        let playing_this = self.player_path.as_ref() == Some(&clip.path);
+        if playing_this {
+            if let Some(frame) = self.player_frame.clone() {
+                super::image::draw_frame(p.hdc, &frame, preview);
+            }
         }
+        if !playing_this || self.player_frame.is_none() {
+            if let Some(image) = self.thumbnails.get(&clip.path.with_extension("jpg")) {
+                super::image::draw_cover(p.hdc, image, preview);
+            } else {
+                p.play_triangle(
+                    Rect::new(
+                        preview.left + preview.width() / 2 - self.px(16),
+                        preview.top + preview.height() / 2 - self.px(20),
+                        preview.left + preview.width() / 2 + self.px(20),
+                        preview.top + preview.height() / 2 + self.px(20),
+                    ),
+                    palette.text_muted,
+                );
+            }
+        }
+        // Kliknięcie w obraz włącza/wstrzymuje odtwarzanie w oknie.
+        self.hit(preview, Action::TogglePlay, true);
+
+        // Pasek odtwarzacza: Odtwórz/Pauza, Zapętl i klikalny pasek postępu.
+        let ctrl_top = preview.bottom + self.px(10);
+        let ctrl_h = self.px(30);
+        let play_label = if self.player_playing { "Pauza" } else { "Odtwórz" };
+        let play_w = p.text_width(self.fonts.small, play_label) + self.px(28);
+        self.button(
+            p,
+            Rect::new(preview.left, ctrl_top, preview.left + play_w, ctrl_top + ctrl_h),
+            play_label,
+            Action::TogglePlay,
+            super::widgets::ButtonKind::Primary,
+            true,
+            if self.player_playing { Some(Icon::Stop) } else { Some(Icon::Play) },
+        );
+        let loop_label = if self.player_loop { "Zapętlone" } else { "Zapętl" };
+        let loop_w = p.text_width(self.fonts.small, loop_label) + self.px(24);
+        self.toggle_chip(
+            p,
+            Rect::new(
+                preview.left + play_w + self.px(8),
+                ctrl_top,
+                preview.left + play_w + self.px(8) + loop_w,
+                ctrl_top + ctrl_h,
+            ),
+            loop_label,
+            Action::TogglePlayerLoop,
+            self.player_loop,
+        );
+        let time_label = format!(
+            "{}:{:02} / {}:{:02}",
+            (self.player_position.max(0.0) as u32) / 60,
+            (self.player_position.max(0.0) as u32) % 60,
+            (clip.seconds.max(0.0) as u32) / 60,
+            (clip.seconds.max(0.0) as u32) % 60
+        );
+        let time_w = p.text_width(self.fonts.small, &time_label) + self.px(10);
+        let track = Rect::new(
+            preview.left + play_w + self.px(8) + loop_w + self.px(12),
+            ctrl_top + self.px(11),
+            preview.right - time_w,
+            ctrl_top + ctrl_h - self.px(11),
+        );
+        if track.width() > self.px(20) {
+            p.round_fill(track, self.px(3), palette.surface_alt);
+            let ratio = if self.player_duration > 0.0 {
+                (self.player_position / self.player_duration).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let filled = Rect::new(
+                track.left,
+                track.top,
+                track.left + ((track.width() as f32 * ratio as f32).round() as i32),
+                track.bottom,
+            );
+            if filled.width() > 0 {
+                p.round_fill(filled, self.px(3), palette.accent);
+            }
+            for step in 0..20 {
+                let seg = Rect::new(
+                    track.left + (track.width() * step) / 20,
+                    ctrl_top,
+                    track.left + (track.width() * (step + 1)) / 20,
+                    ctrl_top + ctrl_h,
+                );
+                self.hit(seg, Action::PlayerSeek((step as f64 + 0.5) / 20.0), true);
+            }
+        }
+        p.label_right(
+            self.fonts.small,
+            &time_label,
+            Rect::new(preview.right - time_w, ctrl_top, preview.right, ctrl_top + ctrl_h),
+            palette.text_muted,
+        );
 
         // Metadane po prawej.
         let info = Rect::new(preview.right + self.px(24), preview.top, area.right, preview.bottom);
@@ -2123,7 +2208,7 @@ impl App {
         }
 
         // Edytor: oś czasu z uchwytami (przeciąganie) + akcje pod spodem.
-        let trim_top = preview.bottom + self.px(18);
+        let trim_top = ctrl_top + ctrl_h + self.px(14);
         let trim = Rect::new(area.left, trim_top, area.right, trim_top + self.px(268));
         self.card(p, trim);
         p.label(

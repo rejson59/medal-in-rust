@@ -9,6 +9,7 @@
 #![allow(dead_code)]
 
 use std::path::PathBuf;
+use std::process::Child;
 use std::ptr;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -210,6 +211,12 @@ pub enum Action {
     TrimHandleStart,
     /// Uchwyt końca wycinka na timeline (przeciąganie).
     TrimHandleEnd,
+    /// Odtwórz / wstrzymaj klip w podglądzie.
+    TogglePlay,
+    /// Zapętlenie odtwarzania w podglądzie.
+    TogglePlayerLoop,
+    /// Przewiń odtwarzanie do wybranej części klipu (0.0–1.0).
+    PlayerSeek(f64),
     /// Eksport wycinka do GIF-a.
     GifClip(usize),
     /// Ustaw klatkę okładki z początku wycinka.
@@ -569,6 +576,15 @@ pub struct App {
     pub dragging_trim: Option<TrimHandle>,
     /// Prostokąt osi czasu z ostatniej klatki — z niego liczymy czas z pozycji myszy.
     pub trim_range: Rect,
+    /// Stan odtwarzacza w oknie (klatki z FFmpeg przez Bus).
+    pub player_playing: bool,
+    pub player_loop: bool,
+    pub player_position: f64,
+    pub player_duration: f64,
+    pub player_generation: u64,
+    pub player_path: Option<PathBuf>,
+    pub player_frame: Option<super::player::Frame>,
+    pub player_child: Option<Child>,
     /// Kreator pierwszego uruchomienia: krok (0..2) i wybory użytkownika.
     pub onboarding_step: u8,
     pub onboard_hotkey: String,
@@ -686,6 +702,14 @@ impl App {
             engine_starting: false,
             dragging_trim: None,
             trim_range: Rect::default(),
+            player_playing: false,
+            player_loop: false,
+            player_position: 0.0,
+            player_duration: 0.0,
+            player_generation: 0,
+            player_path: None,
+            player_frame: None,
+            player_child: None,
             onboarding_step: 0,
             onboard_hotkey: String::from("F8"),
             onboard_buffer: 30.0,
@@ -942,6 +966,9 @@ impl App {
         if self.page == page {
             return;
         }
+        if page != Page::Clip {
+            self.stop_player();
+        }
         self.page = page;
         self.settings.selected_page = page.key().to_string();
         self.scroll = 0.0;
@@ -972,6 +999,100 @@ impl App {
             crate::logging::log_error("settings", &error);
             self.set_toast(format!("Nie udało się zapisać ustawień: {error}"), ToastKind::Error);
         }
+    }
+
+    // ------------------------------------------------------------ odtwarzacz
+
+    /// Zatrzymuje odtwarzanie i zabija proces dekodujący (bez czekania w UI).
+    pub fn stop_player(&mut self) {
+        if let Some(mut child) = self.player_child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        self.player_playing = false;
+        self.player_generation = self.player_generation.wrapping_add(1);
+        self.player_frame = None;
+        self.player_position = 0.0;
+        self.player_path = None;
+    }
+
+    /// Uruchamia odtwarzanie klipu w podglądzie od `from` sekund.
+    pub fn start_player(&mut self, path: PathBuf, from: f64, duration: f64) {
+        self.stop_player();
+        let (_, loaded) = task::load_config();
+        let cfg = loaded.unwrap_or_default();
+        let ff = match crate::ffmpeg::Ffmpeg::detect(&cfg) {
+            Ok(ff) => ff,
+            Err(error) => {
+                self.set_toast(
+                    format!("Nie mogę odtworzyć klipu: {error}"),
+                    ToastKind::Error,
+                );
+                return;
+            }
+        };
+        let mut child = match std::process::Command::new(&ff.path)
+            .args(super::player::decode_args(&path, from))
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(error) => {
+                self.set_toast(
+                    format!("Nie mogę uruchomić odtwarzania: {error}"),
+                    ToastKind::Error,
+                );
+                return;
+            }
+        };
+        task::play_stream(
+            Arc::clone(&self.bus),
+            path.clone(),
+            from,
+            self.player_generation,
+            child.stdout.take(),
+        );
+        self.player_playing = true;
+        self.player_path = Some(path);
+        self.player_position = from.max(0.0);
+        self.player_duration = duration.max(0.1);
+        self.player_child = Some(child);
+    }
+
+    /// Przełącza odtwarzanie dla aktualnie otwartego klipu.
+    fn toggle_play(&mut self, index: usize) {
+        let Some(clip) = self.snapshot.clips.get(index).cloned() else {
+            return;
+        };
+        if self.player_playing {
+            self.stop_player();
+            self.player_duration = clip.seconds.max(0.1);
+        } else {
+            let from = if self.player_position >= clip.seconds - 0.2 {
+                0.0
+            } else {
+                self.player_position
+            };
+            self.start_player(clip.path, from, clip.seconds);
+        }
+        self.invalidate();
+    }
+
+    /// Przewija odtwarzanie do `ratio` (0..1) długości klipu.
+    fn seek_player(&mut self, index: usize, ratio: f64) {
+        let Some(clip) = self.snapshot.clips.get(index).cloned() else {
+            return;
+        };
+        let was_playing = self.player_playing;
+        let target = (ratio.clamp(0.0, 0.99) * clip.seconds.max(0.1)).max(0.0);
+        self.stop_player();
+        self.player_position = target;
+        self.player_duration = clip.seconds.max(0.1);
+        if was_playing {
+            self.start_player(clip.path, target, clip.seconds);
+        }
+        self.invalidate();
     }
 
     // ------------------------------------------------------------ dyspozycje
@@ -1192,6 +1313,7 @@ impl App {
             }
             Action::OpenClipDetail(index) => {
                 if index < self.snapshot.clips.len() {
+                    self.stop_player();
                     self.selected_clip = Some(index);
                     self.page = Page::Clip;
                     self.scroll = 0.0;
@@ -1301,6 +1423,20 @@ impl App {
             }
             Action::TrimHandleStart => self.update_trim_from_cursor(TrimHandle::Start),
             Action::TrimHandleEnd => self.update_trim_from_cursor(TrimHandle::End),
+            Action::TogglePlay => {
+                if let Some(index) = self.selected_clip {
+                    self.toggle_play(index);
+                }
+            }
+            Action::TogglePlayerLoop => {
+                self.player_loop = !self.player_loop;
+                self.invalidate();
+            }
+            Action::PlayerSeek(ratio) => {
+                if let Some(index) = self.selected_clip {
+                    self.seek_player(index, ratio);
+                }
+            }
             Action::GifClip(index) => {
                 if let Some(clip) = self.snapshot.clips.get(index) {
                     let path = clip.path.clone();
@@ -2064,6 +2200,46 @@ impl App {
             }
             Event::Toast(text, kind) => self.set_toast(text, kind),
             Event::Storyboard(_) => self.invalidate(),
+            Event::PlayerFrame {
+                generation,
+                path,
+                position,
+                frame,
+            } => {
+                if super::player::is_current(
+                    generation,
+                    &path,
+                    self.player_generation,
+                    self.player_path.as_ref(),
+                ) {
+                    self.player_frame = Some(frame);
+                    self.player_position = position;
+                    self.invalidate();
+                }
+            }
+            Event::PlayerEnded {
+                generation,
+                path,
+            } => {
+                if super::player::is_current(
+                    generation,
+                    &path,
+                    self.player_generation,
+                    self.player_path.as_ref(),
+                ) && self.player_playing
+                {
+                    if self.player_loop {
+                        self.start_player(path, 0.0, self.player_duration);
+                    } else {
+                        // Zostawiamy ostatnią klatkę na podglądzie.
+                        self.player_child = None;
+                        self.player_playing = false;
+                        self.player_generation = self.player_generation.wrapping_add(1);
+                        self.player_position = self.player_duration;
+                    }
+                    self.invalidate();
+                }
+            }
         }
     }
 
@@ -2268,6 +2444,7 @@ impl App {
         if target < 0 || target as usize >= clips.len() {
             return;
         }
+        self.stop_player();
         self.selected_clip = Some(target as usize);
         self.scroll = 0.0;
         self.trim_from = 0.0;
@@ -2813,6 +2990,7 @@ impl App {
             return;
         }
         match key {
+            win32::VK_SPACE if self.page == Page::Clip => self.dispatch(Action::TogglePlay),
             win32::VK_F5 => self.dispatch(Action::Refresh),
             win32::VK_F8 => self.dispatch(Action::Save),
             win32::VK_ESCAPE => {

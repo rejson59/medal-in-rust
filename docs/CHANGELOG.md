@@ -39,6 +39,8 @@ Windows i paczkę z plikami `.sha256` w
   (`Ctrl+F`, strzałki, `Delete`, `Backspace`, `Enter`, `Esc`).
 - **Szybkie „Zapisz 15 / 30 / 60 s”** na ekranie Start i naprawa przeciągania
   uchwytów wycinka myszą (zamiast tylko klikania).
+- **Odtwarzanie klipu w oknie**: podgląd z klatkami FFmpeg, przyciskiem
+  *Odtwórz / Pauza*, klikalnym paskiem postępu, zapętleniem i skrótem `Spacja`.
 
 ## [1.9.3] — 2026-12-19
 

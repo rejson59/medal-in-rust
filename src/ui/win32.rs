@@ -499,8 +499,42 @@ extern "system" {
     pub fn DragQueryFileW(drop: *mut c_void, index: u32, file: *mut u16, max: u32) -> u32;
 }
 
+/// Nagłówek DIB (TOP-DOWN RGB24: `biHeight` ujemny = pierwszy wiersz u góry).
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct BitmapInfoHeader {
+    pub bi_size: u32,
+    pub bi_width: i32,
+    pub bi_height: i32,
+    pub bi_planes: u16,
+    pub bi_bit_count: u16,
+    pub bi_compression: u32,
+    pub bi_size_image: u32,
+    pub bi_x_pels_per_meter: i32,
+    pub bi_y_pels_per_meter: i32,
+    pub bi_clr_used: u32,
+    pub bi_clr_important: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct BitmapInfo {
+    pub bmi_header: BitmapInfoHeader,
+    pub bmi_colors: [u32; 1],
+}
+
+pub const DIB_RGB_COLORS: u32 = 0;
+
 #[link(name = "gdi32")]
 extern "system" {
+    pub fn CreateDIBSection(
+        hdc: Hdc,
+        info: *const BitmapInfo,
+        usage: u32,
+        bits: *mut *mut c_void,
+        section: *mut c_void,
+        offset: u32,
+    ) -> Hbitmap;
     pub fn CreateSolidBrush(color: Colorref) -> Hbrush;
     pub fn CreatePen(style: i32, width: i32, color: Colorref) -> Hpen;
     pub fn SelectObject(hdc: Hdc, object: Hgdiobj) -> Hgdiobj;

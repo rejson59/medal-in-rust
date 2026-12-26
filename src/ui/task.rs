@@ -8,6 +8,7 @@
 #![allow(dead_code)]
 
 use std::path::{Path, PathBuf};
+use std::process::ChildStdout;
 use std::sync::atomic::{AtomicIsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -123,6 +124,18 @@ pub enum Event {
     Problem(Option<String>),
     /// Pasek klatek podglądu dla karty klipu jest gotowy.
     Storyboard(PathBuf),
+    /// Kolejna klatka odtwarzanego klipu (RGB24).
+    PlayerFrame {
+        generation: u64,
+        path: PathBuf,
+        position: f64,
+        frame: super::player::Frame,
+    },
+    /// Strumień klatek dobiegł końca.
+    PlayerEnded {
+        generation: u64,
+        path: PathBuf,
+    },
 }
 
 pub struct Bus {
@@ -949,6 +962,53 @@ pub fn trim_clip(
 }
 
 /// Generuje w tle pasek 8 klatek do osi przycinania (`storyboards/*.jpg`).
+/// Czyta klatki RGB24 z uruchomionego FFmpeg i przesyła je do okna.
+/// `generation` pozwala oknu odrzucić spóźnione klatki po pauzie lub przewinięciu.
+pub fn play_stream(
+    bus: &Arc<Bus>,
+    path: PathBuf,
+    from: f64,
+    generation: u64,
+    mut stdout: Option<ChildStdout>,
+) {
+    use std::io::Read;
+    let bus = Arc::clone(bus);
+    spawn(move || {
+        let mut index = 0u64;
+        let mut failed = false;
+        loop {
+            let mut rgb = vec![0u8; super::player::FRAME_BYTES];
+            match stdout.as_mut().and_then(|pipe| pipe.read_exact(&mut rgb).ok()) {
+                Some(()) => {
+                    bus.post(Event::PlayerFrame {
+                        generation,
+                        path: path.clone(),
+                        position: from + index as f64 / super::player::FPS as f64,
+                        frame: super::player::Frame {
+                            width: super::player::FRAME_W,
+                            height: super::player::FRAME_H,
+                            rgb,
+                        },
+                    });
+                    index += 1;
+                }
+                None => {
+                    failed = true;
+                    break;
+                }
+            }
+        }
+        drop(stdout);
+        if failed && index == 0 {
+            bus.post(Event::Toast(
+                String::from("Nie udało się odtworzyć tego klipu."),
+                ToastKind::Error,
+            ));
+        }
+        bus.post(Event::PlayerEnded { generation, path });
+    });
+}
+
 pub fn storyboard_clip(bus: &Arc<Bus>, path: PathBuf, seconds: f64) {
     if crate::share::storyboard_path(&path).is_file() {
         return;

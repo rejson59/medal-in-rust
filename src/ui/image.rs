@@ -79,6 +79,71 @@ impl Thumbnails {
     }
 }
 
+/// Rysuje klatkę odtwarzanego klipu (RGB24 480×270) w `rect`.
+/// DIB z ujemnym `biHeight` jest odczytywany bezpośrednio z pamięci — bez GDI+.
+pub fn draw_frame(hdc: Hdc, frame: &super::player::Frame, rect: Rect) {
+    if frame.width <= 0 || frame.height <= 0 || rect.width() <= 0 || rect.height() <= 0 {
+        return;
+    }
+    let row_bytes = (frame.width as usize) * 3;
+    let expected = row_bytes * (frame.height as usize);
+    if frame.rgb.len() < expected {
+        return;
+    }
+    unsafe {
+        let info = win32::BitmapInfo {
+            bmi_header: win32::BitmapInfoHeader {
+                bi_size: std::mem::size_of::<win32::BitmapInfoHeader>() as u32,
+                bi_width: frame.width,
+                bi_height: -frame.height,
+                bi_planes: 1,
+                bi_bit_count: 24,
+                bi_compression: 0,
+                bi_size_image: expected as u32,
+                bi_x_pels_per_meter: 0,
+                bi_y_pels_per_meter: 0,
+                bi_clr_used: 0,
+                bi_clr_important: 0,
+            },
+            bmi_colors: [0],
+        };
+        let mut bits: *mut std::ffi::c_void = std::ptr::null_mut();
+        let bitmap = win32::CreateDIBSection(
+            hdc,
+            &info,
+            win32::DIB_RGB_COLORS,
+            &mut bits,
+            std::ptr::null_mut(),
+            0,
+        );
+        if bitmap.is_null() || bits.is_null() {
+            return;
+        }
+        std::ptr::copy_nonoverlapping(frame.rgb.as_ptr(), bits as *mut u8, expected);
+        let memory = win32::CreateCompatibleDC(hdc);
+        if !memory.is_null() {
+            let old = win32::SelectObject(memory, bitmap as win32::Hgdiobj);
+            win32::SetStretchBltMode(hdc, 4);
+            win32::StretchBlt(
+                hdc,
+                rect.left,
+                rect.top,
+                rect.width(),
+                rect.height(),
+                memory,
+                0,
+                0,
+                frame.width,
+                frame.height,
+                0x00CC_0020,
+            );
+            win32::SelectObject(memory, old);
+            win32::DeleteDC(memory);
+        }
+        win32::DeleteObject(bitmap as win32::Hgdiobj);
+    }
+}
+
 /// Rysuje miniaturę wypełniając `rect` z zachowaniem proporcji (kadrowanie „cover”).
 ///
 /// Miniatura w cache ma już proporcje 16:9 i rozmiar [`THUMB_W`]×[`THUMB_H`],
