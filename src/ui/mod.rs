@@ -14,6 +14,8 @@ pub mod overlay;
 #[cfg(windows)]
 pub mod pages;
 #[cfg(windows)]
+pub mod player;
+#[cfg(windows)]
 pub mod settings;
 #[cfg(windows)]
 pub mod task;
