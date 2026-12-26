@@ -1247,7 +1247,7 @@ impl App {
                     self.update = UpdateUi::Downloading {
                         done: 0,
                         total: release.size,
-                        release: release.clone(),
+                        release: Box::new(release.clone()),
                     };
                     task::download_update(&self.bus, *release);
                     self.invalidate();
