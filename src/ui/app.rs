@@ -162,6 +162,8 @@ pub enum Action {
     Maximize,
     Close,
     Save,
+    /// Szybki zapis wybranej liczby sekund z ekranu Start.
+    SaveSeconds(f64),
     StartEngine,
     StopEngine,
     Refresh,
@@ -974,6 +976,19 @@ impl App {
 
     // ------------------------------------------------------------ dyspozycje
 
+    /// Zapis klipu z bufora: `None` = długość z ustawień, `Some(s)` = szybki zapis `s` sekund.
+    fn save_clip_now(&mut self, seconds: Option<f64>) {
+        if !self.snapshot.running {
+            self.set_toast(
+                "Bufor nie działa — najpierw uruchom go przyciskiem „Uruchom bufor”.",
+                ToastKind::Error,
+            );
+        } else {
+            task::save_clip_seconds(&self.bus, seconds);
+            self.set_toast("Zapisuję klip…", ToastKind::Info);
+        }
+    }
+
     pub fn dispatch(&mut self, action: Action) {
         match action {
             Action::ShowWindow => self.show_window(),
@@ -993,17 +1008,8 @@ impl App {
                 }
             }
             Action::Close => self.close_or_hide(),
-            Action::Save => {
-                if !self.snapshot.running {
-                    self.set_toast(
-                        "Bufor nie działa — najpierw uruchom go przyciskiem „Uruchom bufor”.",
-                        ToastKind::Error,
-                    );
-                } else {
-                    task::save_clip(&self.bus);
-                    self.set_toast("Zapisuję klip…", ToastKind::Info);
-                }
-            }
+            Action::Save => self.save_clip_now(None),
+            Action::SaveSeconds(seconds) => self.save_clip_now(Some(seconds)),
             Action::StartEngine => {
                 // Jedno kliknięcie = jedna próba. Bez tej blokady szybkie
                 // klikanie tworzyło kilka procesów `medal run` naraz.
@@ -1293,14 +1299,8 @@ impl App {
                 self.caption_top = !self.caption_top;
                 self.invalidate();
             }
-            Action::TrimHandleStart => {
-                self.dragging_trim = Some(TrimHandle::Start);
-                self.update_trim_from_cursor(TrimHandle::Start);
-            }
-            Action::TrimHandleEnd => {
-                self.dragging_trim = Some(TrimHandle::End);
-                self.update_trim_from_cursor(TrimHandle::End);
-            }
+            Action::TrimHandleStart => self.update_trim_from_cursor(TrimHandle::Start),
+            Action::TrimHandleEnd => self.update_trim_from_cursor(TrimHandle::End),
             Action::GifClip(index) => {
                 if let Some(clip) = self.snapshot.clips.get(index) {
                     let path = clip.path.clone();
@@ -2563,13 +2563,19 @@ impl App {
         self.mouse = point;
         if let Some(handle) = self.dragging_trim {
             self.update_trim_from_cursor(handle);
-        }
-        let previous = self.hovered.clone();
-        self.hovered = self.action_at(point);
-        if self.hovered.is_some() {
-            win32::set_cursor(win32::IDC_HAND);
+            win32::set_cursor(win32::IDC_SIZEWE);
         } else {
-            win32::set_cursor(win32::IDC_ARROW);
+            let previous = self.hovered.clone();
+            self.hovered = self.action_at(point);
+            if self.hovered.is_some() {
+                win32::set_cursor(win32::IDC_HAND);
+            } else {
+                win32::set_cursor(win32::IDC_ARROW);
+            }
+            if previous != self.hovered {
+                self.start_anim_timer();
+                self.invalidate();
+            }
         }
         unsafe {
             let mut track = win32::TrackMouseEventData {
@@ -2580,10 +2586,6 @@ impl App {
             };
             win32::TrackMouseEvent(&mut track);
         }
-        if previous != self.hovered {
-            self.start_anim_timer();
-            self.invalidate();
-        }
     }
 
     fn on_left_down(&mut self, lparam: Lparam) {
@@ -2592,6 +2594,17 @@ impl App {
             y: win32::signed_high_word(lparam),
         };
         self.pressed = self.action_at(point);
+        // Przeciąganie uchwytu zaczyna się już przy naciśnięciu, nie po puszczeniu myszy.
+        self.dragging_trim = match self.pressed {
+            Some(Action::TrimHandleStart) => Some(TrimHandle::Start),
+            Some(Action::TrimHandleEnd) => Some(TrimHandle::End),
+            _ => None,
+        };
+        if let Some(handle) = self.dragging_trim {
+            self.mouse = point;
+            win32::set_cursor(win32::IDC_SIZEWE);
+            self.update_trim_from_cursor(handle);
+        }
         // Klik poza polem tekstowym zatwierdza jego wartość.
         if self.editing.is_some() {
             let same = match (self.editing.as_ref(), self.pressed.clone()) {
@@ -2617,11 +2630,13 @@ impl App {
         };
         let released = self.action_at(point);
         let pressed = self.pressed.take();
-        self.dragging_trim = None;
+        let was_dragging = self.dragging_trim.take().is_some();
         unsafe {
             win32::ReleaseCapture();
         }
-        if let (Some(pressed), Some(released)) = (pressed, released) {
+        if was_dragging {
+            win32::set_cursor(win32::IDC_ARROW);
+        } else if let (Some(pressed), Some(released)) = (pressed, released) {
             if pressed == released {
                 self.dispatch(pressed);
             }

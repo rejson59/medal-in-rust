@@ -716,6 +716,11 @@ pub fn stop_engine(bus: &Arc<Bus>) {
 }
 
 pub fn save_clip(bus: &Arc<Bus>) {
+    save_clip_seconds(bus, None);
+}
+
+/// Zapis klipu z bufora; `seconds` pozwala wybrać krótszy kawałek jednym kliknięciem.
+pub fn save_clip_seconds(bus: &Arc<Bus>, seconds: Option<f64>) {
     let bus = Arc::clone(bus);
     spawn(move || {
         let (_, loaded) = load_config();
@@ -726,11 +731,10 @@ pub fn save_clip(bus: &Arc<Bus>) {
                 return;
             }
         };
-        let line = format!(
-            "SAVE {} {:.1} klip",
-            control_line(&cfg, "").trim(),
-            cfg.buffer_seconds
-        );
+        let seconds = seconds
+            .unwrap_or(cfg.buffer_seconds)
+            .clamp(1.0, cfg.buffer_seconds.max(1.0));
+        let line = format!("SAVE {} {:.1} klip", control_line(&cfg, "").trim(), seconds);
         let reply = crate::ipc::request(cfg.control_port, &line);
         match reply {
             Ok(reply) if reply.starts_with("OK ") => {

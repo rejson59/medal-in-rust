@@ -1097,9 +1097,41 @@ impl App {
             None,
         );
 
-        let mut area = area;
-        area.top = bar.bottom + self.px(14);
+        // Szybki zapis wybranej długości jednym kliknięciem (15 / 30 / 60 s).
         let running = self.snapshot.running;
+        let quick_h = self.px(28);
+        let quick_top = bar.bottom + self.px(10);
+        let label = "Zapisz szybko:";
+        let label_w = p.text_width(self.fonts.small, label) + self.px(10);
+        p.label(
+            self.fonts.small,
+            label,
+            Rect::new(
+                area.left + self.px(4),
+                quick_top,
+                area.left + label_w,
+                quick_top + quick_h,
+            ),
+            palette.text_muted,
+        );
+        let mut qx = area.left + label_w;
+        for seconds in [15.0, 30.0, 60.0] {
+            let text = format!("{} s", seconds as u32);
+            let w = p.text_width(self.fonts.small, &text) + self.px(22);
+            self.button(
+                p,
+                Rect::new(qx, quick_top, qx + w, quick_top + quick_h),
+                &text,
+                Action::SaveSeconds(seconds),
+                super::widgets::ButtonKind::Ghost,
+                running,
+                None,
+            );
+            qx += w + self.px(8);
+        }
+
+        let mut area = area;
+        area.top = quick_top + quick_h + self.px(12);
         let status_card = Rect::new(area.left, area.top, area.right, area.top + self.px(96));
         self.card(p, status_card);
 

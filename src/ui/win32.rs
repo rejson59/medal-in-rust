@@ -131,6 +131,7 @@ pub const SC_CLOSE: usize = 0xF060;
 pub const IDC_ARROW: usize = 32512;
 pub const IDC_HAND: usize = 32649;
 pub const IDC_SIZENS: usize = 32645;
+pub const IDC_SIZEWE: usize = 32644;
 pub const IDI_APPLICATION: usize = 32512;
 
 pub const SPI_GETCLIENTAREAANIMATION: u32 = 0x1042;

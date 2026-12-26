@@ -37,6 +37,8 @@ Windows i paczkę z plikami `.sha256` w
 - **Podpis na klipie** (np. „ACE 1v5”) u góry lub u dołu oraz **przyciski
   „Otwórz / Przytnij”** na pasku po zapisaniu klipu i skróty klawiszowe
   (`Ctrl+F`, strzałki, `Delete`, `Backspace`, `Enter`, `Esc`).
+- **Szybkie „Zapisz 15 / 30 / 60 s”** na ekranie Start i naprawa przeciągania
+  uchwytów wycinka myszą (zamiast tylko klikania).
 
 ## [1.9.3] — 2026-12-19
 
