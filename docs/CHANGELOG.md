@@ -14,6 +14,12 @@ Windows i paczkę z plikami `.sha256` w
   zostawia przycisk na pasku zadań, a maksymalizacja nie zasłania paska.
 - **Naprawiony scroll** w bibliotece i dzienniku (ograniczony zakres, krok
   dopasowany do DPI).
+- **Ciche samoakutualizowanie z `main`**: `update.json` wskazuje przenośne
+  `medal-desktop.exe` i `medal.exe` w `updates/` na głównej gałęzi repo;
+  aplikacja sama pobiera pliki, weryfikuje SHA-256 i podmienia je bez
+  instalatora i bez pytań.
+- **Odtwarzanie klipu w oknie** (`Odtwórz / Pauza`, pasek postępu, `Zapętl`,
+  `Spacja`) oraz **szybkie „Zapisz 15 / 30 / 60 s”** na ekranie Start.
 
 - **Naprawa kompilacji i testów** po wprowadzeniu żywego overlayu stanów bufora.
 - **Weryfikacja SHA-256 aktualizacji** przed uruchomieniem instalatora oraz blokada

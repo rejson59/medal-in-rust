@@ -440,9 +440,23 @@ pub struct Release {
     pub download_name: Option<String>,
     pub size: Option<u64>,
     pub sha256: Option<String>,
+    /// Adres przenośnego `medal.exe` (silnika) do cichej aktualizacji razem z oknem.
+    pub cli_url: Option<String>,
+    pub cli_sha256: Option<String>,
 }
 
 impl Release {
+    /// Czy wydanie dostarcza przenośny `medal-desktop.exe` (cicha podmiana),
+    /// a nie instalator NSIS (`*-setup.exe`, który wymagałby potwierdzenia).
+    pub fn is_portable(&self) -> bool {
+        let name = self
+            .download_name
+            .as_deref()
+            .or_else(|| self.download_url.as_deref().and_then(|url| url.rsplit('/').next()))
+            .unwrap_or("");
+        name.eq_ignore_ascii_case("medal-desktop.exe")
+    }
+
     pub fn is_newer_than_current(&self) -> bool {
         is_newer(&self.version, CURRENT_VERSION)
     }
@@ -609,6 +623,11 @@ fn fill_download(release: &mut Release, value: &Json) {
             .get("download_name")
             .or_else(|| value.get("name"))
             .and_then(|v| v.as_string());
+        release.cli_url = value
+            .get("cli_url")
+            .and_then(|v| v.as_str())
+            .map(|v| v.to_string());
+        release.cli_sha256 = value.get("cli_sha256").and_then(|v| v.as_string());
     }
     if let Some(assets) = value.get("assets").and_then(|v| v.as_array()) {
         if let Some((name, url, size, sha)) = prefer_installer(assets) {
@@ -1323,6 +1342,15 @@ mod tests {
         assert_eq!(release.size, Some(651623));
         assert_eq!(release.sha256.as_deref(), Some("abc123def456"));
         assert_eq!(release.summary(1), vec!["szybsze sprawdzanie z repo".to_string()]);
+    }
+
+    #[test]
+    fn reads_cli_url_for_silent_self_update() {
+        let manifest = r#"{"version": "1.10.0", "download_url": "https://raw.githubusercontent.com/rejson59/medal-in-rust/main/updates/medal-desktop.exe", "download_name": "medal-desktop.exe", "sha256": "aaa", "cli_url": "https://raw.githubusercontent.com/rejson59/medal-in-rust/main/updates/medal.exe", "cli_sha256": "bbb", "notes": "- cicha aktualizacja"}"#;
+        let release = parse_release(manifest).expect("manifest");
+        assert_eq!(release.download_name.as_deref(), Some("medal-desktop.exe"));
+        assert_eq!(release.cli_url.as_deref(), Some("https://raw.githubusercontent.com/rejson59/medal-in-rust/main/updates/medal.exe"));
+        assert_eq!(release.cli_sha256.as_deref(), Some("bbb"));
     }
 
     #[test]

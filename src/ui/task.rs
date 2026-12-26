@@ -829,6 +829,21 @@ pub fn download_update(bus: &Arc<Bus>, release: Release) {
                     total: Some(written),
                 });
                 crate::logging::log_info("update", &format!("pobrano {} B", written));
+                // Przy cichej aktualizacji pobieramy też silnik (medal.exe),
+                // żeby okno i bufor zawsze były z tej samej wersji.
+                if let Some(cli_url) = release.cli_url.clone() {
+                    let cli_target = update::installer_path(&release.version, Some(&cli_url));
+                    if let Err(error) = update::download(
+                        &cli_url,
+                        &cli_target,
+                        release.cli_sha256.as_deref(),
+                        &mut |_, _| {},
+                    ) {
+                        crate::logging::log_error("update", &error.message());
+                        bus.post(Event::Downloaded(Err(error)));
+                        return;
+                    }
+                }
                 bus.post(Event::Downloaded(Ok((target, release))));
             }
             Err(error) => {
@@ -859,6 +874,56 @@ pub fn run_installer(path: &Path) -> Result<(), String> {
         .spawn()
         .map(|_| ())
         .map_err(|error| format!("nie można uruchomić instalatora: {error}"))
+}
+
+/// Cicha podmiana plików aplikacji bez instalatora: osobny, odłączony helper
+/// czeka na zamknięcie bieżącego procesu, kopiuje nowy `medal-desktop.exe`
+/// (i `medal.exe`, jeśli pobrano) oraz uruchamia aplikację ponownie.
+#[cfg(windows)]
+pub fn apply_update_silently(downloaded: &Path) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    let current = std::env::current_exe()
+        .map_err(|error| format!("nie mogę odnaleźć bieżącego pliku: {error}"))?;
+    let dir = current
+        .parent()
+        .ok_or_else(|| String::from("brak katalogu aplikacji"))?;
+    let cli_target = dir.join("medal.exe");
+    let cli_downloaded = downloaded.with_file_name("medal.exe");
+    let quote = |path: &Path| path.to_string_lossy().replace('\'', "''");
+    let pid = std::process::id();
+    let script = format!(
+        "try {{ Wait-Process -Id {pid} -ErrorAction SilentlyContinue }} catch {{}}; \
+         Start-Sleep -Milliseconds 400; \
+         Copy-Item -LiteralPath '{new}' -Destination '{exe}' -Force -ErrorAction Stop; \
+         if (Test-Path -LiteralPath '{cli_new}') {{ Copy-Item -LiteralPath '{cli_new}' -Destination '{cli_exe}' -Force }}; \
+         Remove-Item -LiteralPath '{new}' -Force -ErrorAction SilentlyContinue; \
+         Start-Process -FilePath '{exe}'",
+        new = quote(downloaded),
+        exe = quote(&current),
+        cli_new = quote(&cli_downloaded),
+        cli_exe = quote(&cli_target),
+    );
+    let mut command = std::process::Command::new("powershell.exe");
+    command.args([
+        "-NoProfile",
+        "-NonInteractive",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-Command",
+        &script,
+    ]);
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    const DETACHED_PROCESS: u32 = 0x0000_0008;
+    command.creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS);
+    command
+        .spawn()
+        .map(|_| ())
+        .map_err(|error| format!("nie mogę uruchomić cichej aktualizacji: {error}"))
+}
+
+#[cfg(not(windows))]
+pub fn apply_update_silently(_downloaded: &Path) -> Result<(), String> {
+    Err(String::from("cicha aktualizacja jest tylko na Windows"))
 }
 
 /// Wysyła klip do Storage (Supabase) w tle; wynik wraca jako [`Event::Shared`].

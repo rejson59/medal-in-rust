@@ -146,8 +146,9 @@ i nie zabiera klatek grze.
   bez zabierania fokusu grze i z kliknięciami przechodzącymi na wierzch,
 - **linki do udostępniania**: „Link” przy klipie wysyła nagranie do Supabase
   Storage (strumień WinHTTP) i wkleja publiczny adres do schowka,
-- **aktualizacje z GitHuba** (albo z własnego manifestu JSON): sprawdzenie wersji,
-  changelog, pobranie instalatora z postępem, instalacja po potwierdzeniu,
+- **cicha aktualizacja z `main`**: aplikacja sama sprawdza `update.json` na
+  głównej gałęzi repo, pobiera nowy `medal-desktop.exe` i `medal.exe`, sprawdza
+  SHA-256 i podmienia pliki w tle — bez instalatora i bez czekania na wydanie,
 - **log do pliku** z rotacją 1 MiB, ustawienia i stan okna w `%LOCALAPPDATA%\medal\settings.toml`,
 - skróty: `Ctrl+1..5` (strony), `Ctrl+F` (szukaj), `F8`/`Ctrl+S` (klip), `F5` (odśwież), `← →` i `Delete` na karcie klipu, `Esc` (powrót / ukryj).
 

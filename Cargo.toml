@@ -1,6 +1,6 @@
 [package]
 name = "medal"
-version = "1.9.3"
+version = "1.10.0"
 edition = "2021"
 rust-version = "1.66"
 description = "Kliper — natywny kliper gier w Rust: bufor powtórki GPU, pierścień pakietów, natychmiastowe klipy"

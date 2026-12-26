@@ -1005,6 +1005,31 @@ impl App {
         }
     }
 
+    /// Podmienia pliki w tle (bez instalatora) albo uruchamia starszy instalator.
+    fn finish_update(&mut self, path: &std::path::Path) {
+        let result = if path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .map(|name| name.eq_ignore_ascii_case("medal-desktop.exe"))
+            .unwrap_or(false)
+        {
+            task::apply_update_silently(path)
+        } else {
+            task::run_installer(path)
+        };
+        match result {
+            Ok(()) => {
+                crate::logging::log_info("update", "zastosowano pobraną aktualizację");
+                self.set_toast(
+                    "Aktualizacja gotowa — restartuję Kliper…",
+                    ToastKind::Success,
+                );
+                self.quit();
+            }
+            Err(error) => self.set_toast(error, ToastKind::Error),
+        }
+    }
+
     // ------------------------------------------------------------ odtwarzacz
 
     /// Zatrzymuje odtwarzanie i zabija proces dekodujący (bez czekania w UI).
@@ -1231,17 +1256,7 @@ impl App {
             Action::InstallUpdate => {
                 if let UpdateUi::Ready { path, .. } = &self.update {
                     let path = path.clone();
-                    match task::run_installer(&path) {
-                        Ok(()) => {
-                            crate::logging::log_info("update", "uruchomiono instalator");
-                            self.set_toast(
-                                "Instalator uruchomiony — zamykam medal, żeby podmienić pliki.",
-                                ToastKind::Success,
-                            );
-                            self.quit();
-                        }
-                        Err(error) => self.set_toast(error, ToastKind::Error),
-                    }
+                    self.finish_update(&path);
                 }
             }
             Action::OpenRelease => {
@@ -2160,12 +2175,27 @@ impl App {
                 self.set_toast("Masz najnowszą wersję.", ToastKind::Success);
             }
             Event::Update(Ok(CheckOutcome::Newer(release))) => {
-                self.set_toast(
-                    format!("Dostępna nowa wersja: {}.", release.version),
-                    ToastKind::Info,
-                );
-                self.update = UpdateUi::Available(Box::new(release));
                 self.update_checked = Some(time_text(now_secs()));
+                if self.settings.auto_check_updates && release.is_portable() {
+                    // Cicha aktualizacja prosto z `main`: pobieramy i podmieniamy
+                    // pliki bez pokazywania instalatora i bez pytań.
+                    self.update = UpdateUi::Downloading {
+                        done: 0,
+                        total: release.size,
+                        release: release.clone(),
+                    };
+                    self.set_toast(
+                        format!("Pobieram Kliper {}…", release.version),
+                        ToastKind::Info,
+                    );
+                    task::download_update(&self.bus, *release);
+                } else {
+                    self.set_toast(
+                        format!("Dostępna nowa wersja: {}.", release.version),
+                        ToastKind::Info,
+                    );
+                    self.update = UpdateUi::Available(Box::new(release));
+                }
             }
             Event::Update(Err(error)) => {
                 self.update = UpdateUi::Failed(error.message());
@@ -2186,14 +2216,18 @@ impl App {
                 }
             }
             Event::Downloaded(Ok((path, release))) => {
-                self.set_toast(
-                    format!("Pobrano aktualizację {}.", release.version),
-                    ToastKind::Success,
-                );
-                self.update = UpdateUi::Ready {
-                    path,
-                    release: Box::new(release),
-                };
+                if release.is_portable() {
+                    self.finish_update(&path);
+                } else {
+                    self.set_toast(
+                        format!("Pobrano aktualizację {}.", release.version),
+                        ToastKind::Success,
+                    );
+                    self.update = UpdateUi::Ready {
+                        path,
+                        release: Box::new(release),
+                    };
+                }
             }
             Event::Downloaded(Err(error)) => {
                 self.update = UpdateUi::Failed(error.message());
