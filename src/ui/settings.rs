@@ -225,12 +225,16 @@ impl Settings {
             settings.onboarded = true;
         }
         if !seen_ui_version {
-            // Jednorazowa migracja starych plików: limonkowy motyw i zwykła
-            // minimalizacja do paska zadań zamiast ukrywania w zasobniku.
+            // Jednorazowa migracja starych plików: limonkowy motyw, zwykła
+            // minimalizacja do paska zadań i sprawdzanie `update.json` na `main`
+            // zamiast starego endpointu GitHub Releases.
             if settings.theme == Mode::System {
                 settings.theme = Mode::Dark;
             }
             settings.minimize_to_tray = false;
+            if settings.update_source.contains("api.github.com/repos/rejson59/medal-in-rust/releases") {
+                settings.update_source = DEFAULT_UPDATE_SOURCE.to_string();
+            }
             settings.ui_version = 2;
         }
         (settings, warnings)
@@ -392,6 +396,7 @@ mod tests {
         let (settings, _) = Settings::load_from(&path);
         assert_eq!(settings.theme, Mode::Dark);
         assert!(!settings.minimize_to_tray);
+        assert_eq!(settings.update_source, DEFAULT_UPDATE_SOURCE);
         assert_eq!(settings.ui_version, 2);
         // Po zapisaniu `ui_version = 2` wybory użytkownika są już szanowane.
         std::fs::write(
