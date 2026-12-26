@@ -68,7 +68,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh issue comment 1 --body "### DEBUG build ${{ matrix.os }}"$'\n'"\`\`\`"$'\n'"$(tail -n 35 build.log 2>/dev/null || echo brak)"$'\n'"\`\`\`" || true
+          gh issue comment 1 --body "### DEBUG build ${{ matrix.os }}"$'\n'"\`\`\`"$'\n'"$(tail -n 110 build.log 2>/dev/null || echo brak)"$'\n'"\`\`\`" || true
 
       - uses: actions/upload-artifact@v4
         if: failure()
