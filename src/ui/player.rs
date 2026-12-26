@@ -16,7 +16,7 @@ pub const FPS: u32 = 20;
 /// Liczba bajtów jednej klatki RGB24.
 pub const FRAME_BYTES: usize = (FRAME_W as usize) * (FRAME_H as usize) * 3;
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct Frame {
     pub width: i32,
     pub height: i32,

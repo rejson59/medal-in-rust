@@ -1047,7 +1047,7 @@ impl App {
             }
         };
         task::play_stream(
-            Arc::clone(&self.bus),
+            &self.bus,
             path.clone(),
             from,
             self.player_generation,
@@ -2444,11 +2444,12 @@ impl App {
         if target < 0 || target as usize >= clips.len() {
             return;
         }
+        let target_seconds = clips[target as usize].seconds;
         self.stop_player();
         self.selected_clip = Some(target as usize);
         self.scroll = 0.0;
         self.trim_from = 0.0;
-        self.trim_to = clips[target as usize].seconds;
+        self.trim_to = target_seconds;
         self.trim_speed = 1.0;
         self.trim_audio = crate::share::AudioMode::All;
         self.trim_volume = 100;

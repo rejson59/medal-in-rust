@@ -975,7 +975,6 @@ pub fn play_stream(
     let bus = Arc::clone(bus);
     spawn(move || {
         let mut index = 0u64;
-        let mut failed = false;
         loop {
             let mut rgb = vec![0u8; super::player::FRAME_BYTES];
             match stdout.as_mut().and_then(|pipe| pipe.read_exact(&mut rgb).ok()) {
@@ -992,14 +991,11 @@ pub fn play_stream(
                     });
                     index += 1;
                 }
-                None => {
-                    failed = true;
-                    break;
-                }
+                None => break,
             }
         }
         drop(stdout);
-        if failed && index == 0 {
+        if index == 0 {
             bus.post(Event::Toast(
                 String::from("Nie udało się odtworzyć tego klipu."),
                 ToastKind::Error,
