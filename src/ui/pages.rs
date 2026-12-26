@@ -1516,6 +1516,7 @@ impl App {
 
     fn draw_clips(&mut self, p: &mut Painter, area: Rect) {
         let palette = self.palette;
+        self.scroll_max = 0.0;
         let toolbar_h = self.px(34);
         let chips_h = self.px(30);
 
@@ -1743,6 +1744,8 @@ impl App {
         }
         let rows = (total + columns - 1) / columns;
         let visible_rows = (((area.bottom - list_top) / (card_h + gap)).max(1)) as usize;
+        self.scroll_max = rows.saturating_sub(visible_rows) as f32 * (card_h + gap) as f32;
+        self.scroll = self.scroll.clamp(0.0, self.scroll_max);
         let first_row = ((self.scroll / (card_h + gap) as f32) as usize).min(rows.saturating_sub(1));
         let start_index = first_row * columns;
 
@@ -3214,6 +3217,7 @@ impl App {
         let capacity = ((inner.height() / line_h).max(1)) as usize;
         let total = self.logs.len();
         let max_scroll = total.saturating_sub(capacity) as f32 * line_h as f32;
+        self.scroll_max = max_scroll;
         if self.log_scroll > max_scroll {
             self.log_scroll = max_scroll;
         }

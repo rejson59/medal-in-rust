@@ -526,6 +526,8 @@ pub struct App {
     pub log_error: Option<String>,
     pub log_scroll: f32,
     pub scroll: f32,
+    /// Maksymalny przewijalny zakres dla bieżącej strony (ustawiany przy rysowaniu).
+    pub scroll_max: f32,
     pub update: UpdateUi,
     pub update_checked: Option<String>,
     pub toast: Option<Toast>,
@@ -675,6 +677,7 @@ impl App {
             log_error: None,
             log_scroll: 0.0,
             scroll: 0.0,
+            scroll_max: 0.0,
             update: UpdateUi::Idle,
             update_checked: None,
             toast: None,
@@ -972,6 +975,7 @@ impl App {
         self.page = page;
         self.settings.selected_page = page.key().to_string();
         self.scroll = 0.0;
+        self.scroll_max = 0.0;
         self.pressed = None;
         self.hovered = None;
         if page == Page::Logs {
@@ -2367,6 +2371,16 @@ impl App {
         let width = (760.0 * self.scale) as i32;
         let height = (520.0 * self.scale) as i32;
         info.min_track = Point { x: width, y: height };
+        // Okno nie ma systemowego paska tytułu, więc Windows maksymalizowałby
+        // je na cały ekran i zasłaniał pasek zadań. Maksimum = obszar roboczy.
+        if !self.hwnd.is_null() {
+            let work = win32::work_area(self.hwnd);
+            info.max_position = Point { x: work.left, y: work.top };
+            info.max_size = Point {
+                x: work.width(),
+                y: work.height(),
+            };
+        }
     }
 
     pub fn persist_window_state(&mut self) {
@@ -2445,6 +2459,7 @@ impl App {
             return;
         }
         let target_seconds = clips[target as usize].seconds;
+        let target_path = clips[target as usize].path.clone();
         self.stop_player();
         self.selected_clip = Some(target as usize);
         self.scroll = 0.0;
@@ -2455,8 +2470,7 @@ impl App {
         self.trim_volume = 100;
         self.clip_caption.clear();
         self.caption_top = false;
-        let clip = &clips[target as usize];
-        task::storyboard_clip(&self.bus, clip.path.clone(), clip.seconds);
+        task::storyboard_clip(&self.bus, target_path, target_seconds);
         self.invalidate();
     }
 
@@ -2947,8 +2961,16 @@ impl App {
             return;
         }
         match self.page {
-            Page::Clips => self.scroll = (self.scroll - delta * 48.0).max(0.0),
-            Page::Logs => self.log_scroll = (self.log_scroll - delta * 48.0).max(0.0),
+            Page::Clips => {
+                // Krok w zależności od DPI; clamp do realnego zakresu, żeby
+                // kółko nigdy nie „utknęło” w pustej przestrzeni.
+                let step = self.px(90) as f32;
+                self.scroll = (self.scroll - delta * step).clamp(0.0, self.scroll_max);
+            }
+            Page::Logs => {
+                let step = self.px(66) as f32;
+                self.log_scroll = (self.log_scroll - delta * step).clamp(0.0, self.scroll_max);
+            }
             _ => return,
         }
         self.invalidate();

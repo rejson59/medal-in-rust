@@ -100,14 +100,19 @@ pub struct Settings {
     pub selected_page: String,
     /// Czy kreator pierwszego uruchomienia został ukończony (albo pominięty).
     pub onboarded: bool,
+    /// Wersja pliku ustawień: pozwala jednorazowo zmienić domyślne wartości
+    /// u osób, które mają już `settings.toml` ze starego wydania.
+    pub ui_version: u32,
 }
 
 impl Default for Settings {
     fn default() -> Self {
         Settings {
             window: WindowState::default(),
-            theme: Mode::System,
-            minimize_to_tray: true,
+            // Domyślnie ciemny limonkowy wygląd (niezależny od motywu Windows).
+            theme: Mode::Dark,
+            // Minimalizacja zostawia przycisk na pasku zadań, jak w każdym oknie.
+            minimize_to_tray: false,
             close_to_tray: true,
             start_minimized: false,
             auto_check_updates: true,
@@ -116,6 +121,7 @@ impl Default for Settings {
             cls_name: String::new(),
             selected_page: "home".to_string(),
             onboarded: false,
+            ui_version: 2,
         }
     }
 }
@@ -147,6 +153,7 @@ impl Settings {
         // Stare pliki nie mają klucza `onboarded` — taki użytkownik ma już
         // wszystko ustawione, więc kreator nie powinien się pokazać.
         let mut seen_onboarded = false;
+        let mut seen_ui_version = false;
         for (index, raw) in text.lines().enumerate() {
             let line = raw.trim();
             if line.is_empty() || line.starts_with('#') {
@@ -187,6 +194,10 @@ impl Settings {
                     seen_onboarded = true;
                     parse_bool(value).map(|v| settings.onboarded = v)
                 }
+                ("ui", "ui_version") => {
+                    seen_ui_version = true;
+                    parse_int(value).map(|v| settings.ui_version = v.max(0) as u32)
+                }
                 ("updates", "auto_check") => parse_bool(value).map(|v| settings.auto_check_updates = v),
                 ("updates", "source") => parse_string(value).map(|v| settings.update_source = v),
                 ("updates", "last_check_unix") => {
@@ -213,6 +224,15 @@ impl Settings {
         if !seen_onboarded {
             settings.onboarded = true;
         }
+        if !seen_ui_version {
+            // Jednorazowa migracja starych plików: limonkowy motyw i zwykła
+            // minimalizacja do paska zadań zamiast ukrywania w zasobniku.
+            if settings.theme == Mode::System {
+                settings.theme = Mode::Dark;
+            }
+            settings.minimize_to_tray = false;
+            settings.ui_version = 2;
+        }
         (settings, warnings)
     }
 
@@ -236,7 +256,8 @@ impl Settings {
         text.push_str(&format!("close_to_tray = {}\n", self.close_to_tray));
         text.push_str(&format!("start_minimized = {}\n", self.start_minimized));
         text.push_str(&format!("page = \"{}\"\n", escape(&self.selected_page)));
-        text.push_str(&format!("onboarded = {}\n\n", self.onboarded));
+        text.push_str(&format!("onboarded = {}\n", self.onboarded));
+        text.push_str(&format!("ui_version = {}\n\n", self.ui_version));
         text.push_str("[updates]\n");
         text.push_str(&format!("auto_check = {}\n", self.auto_check_updates));
         text.push_str(&format!("source = \"{}\"\n", escape(&self.update_source)));
@@ -351,8 +372,34 @@ mod tests {
             .unwrap();
         let (settings, warnings) = Settings::load_from(&path);
         assert_eq!(settings.window.x, i32::MIN);
-        assert_eq!(settings.theme, Mode::System);
+        assert_eq!(settings.theme, Mode::Dark);
         assert_eq!(warnings.len(), 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn migrates_old_minimize_and_theme_defaults_once() {
+        let dir = std::env::temp_dir().join(format!("medal-settings-v1-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.toml");
+        std::fs::write(
+            &path,
+            "[ui]\ntheme = \"system\"\nminimize_to_tray = true\nclose_to_tray = true\n",
+        )
+        .unwrap();
+        let (settings, _) = Settings::load_from(&path);
+        assert_eq!(settings.theme, Mode::Dark);
+        assert!(!settings.minimize_to_tray);
+        assert_eq!(settings.ui_version, 2);
+        // Po zapisaniu `ui_version = 2` wybory użytkownika są już szanowane.
+        std::fs::write(
+            &path,
+            "[ui]\ntheme = \"light\"\nminimize_to_tray = true\nui_version = 2\n",
+        )
+        .unwrap();
+        let (reloaded, _) = Settings::load_from(&path);
+        assert_eq!(reloaded.theme, Mode::Light);
+        assert!(reloaded.minimize_to_tray);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
